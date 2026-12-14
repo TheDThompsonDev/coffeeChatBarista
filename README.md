@@ -7,7 +7,7 @@ A Discord bot for facilitating weekly random 1-on-1 coffee chats in developer co
 - **Multi-Server Support** - One bot instance serves unlimited Discord servers
 - **Easy Setup** - Server admins run `/coffee setup` to configure (no env vars needed per-server)
 - Weekly opt-in system with timezone preferences (AMERICAS, EMEA, APAC)
-- Smart matching algorithm that avoids repeat pairings from the last 12 weeks
+- Matching aims to introduce every participant to at least one new person each week
 - Automatic trio creation for odd number of signups
 - **Completion Tracking** - Auto-detects coffee chats via voice channels + manual `/coffee complete`
 - **DM Notifications** - Participants are DM'd their match and reminded if they haven't met
@@ -16,6 +16,12 @@ A Discord bot for facilitating weekly random 1-on-1 coffee chats in developer co
 - Admin commands for moderation (list signups, trigger matching, manage penalties)
 - Leaderboard to track top participants by completed chats
 - Automated weekly cycle with cron jobs
+
+## How matching works
+
+The bot considers the entire eligible signup list together. It maximizes the number of people meeting someone new, including each member of a trio. It then minimizes repeated connections and favors new matches in the same region. A new cross-region partner takes priority over a repeat. When repeats are unavoidable, older pairings are preferred. Ties are randomized.
+
+The bot looks at all known assignments in this server, including all three relationships in each trio. It stores only the latest week for each pair in `coffee_match_history`. Before this feature, only completed chats and retained current matches are available. Completed chats alone earn leaderboard credit. A member who has already met everyone available may have to repeat. An individual signup cannot form a chat alone.
 
 ## Quick Start (Server Owners)
 
@@ -73,8 +79,8 @@ TZ=America/Chicago
 
 ### Database Setup
 
-1. For an existing multi-server install, run `database-weekly.sql` in Supabase before deploying this release. It needs the original tables with `created_at` timestamps on signups, pairings and reports. Earlier single-server installations need `database-migration.sql` first.
-2. Use a Supabase server secret or service role key. Public keys cannot access these six tables. Keep the secret out of Git and all client apps.
+1. For an existing multi-server install, run `database-weekly.sql` and then `database-matching.sql` in Supabase before deploying this release. It needs the original tables with `created_at` timestamps on signups, pairings and reports. Earlier single-server installations need `database-migration.sql` first.
+2. Use a Supabase server secret or service role key. Public keys cannot access the bot tables. Keep the secret out of Git and all client apps.
 3. Run a persistent Node.js worker on Railway or another host. Keep the bot above its notification role. Give it View Channel, Send Messages, Embed Links and Manage Roles. Use Read Message History for the reaction panel.
 4. Monitor the Railway logs. The bot privately alerts the Discord application owner after a sustained disconnect or three errors of the same type in ten minutes. Repeat alerts are limited to once per type every 30 minutes. Delivery requires working Discord REST access and open DMs. A stopped worker can only report a missed heartbeat after recovery.
 

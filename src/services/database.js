@@ -1,6 +1,6 @@
 import { createClient } from '@supabase/supabase-js';
 import { supabase as supabaseConfig } from '../config.js';
-import { currentWeek, getWeeksAgo, addWeeks } from '../utils/timezones.js';
+import { currentWeek, addWeeks } from '../utils/timezones.js';
 
 const supabaseClient = createClient(supabaseConfig.url, supabaseConfig.serviceKey);
 
@@ -358,21 +358,20 @@ export async function clearCurrentWeekHistory(guildId) {
   if (error) throw error;
 }
 
-export async function getHistorySince(guildId, startDate) {
-  const { data, error } = await supabaseClient
-    .from('history')
-    .select('*')
-    .eq('guild_id', guildId)
-    .gte('week_of', startDate.toISOString().split('T')[0])
-    .order('week_of', { ascending: false });
-  
-  if (error) throw error;
-  return data;
-}
-
-export async function getRecentHistory(guildId, numberOfWeeks) {
-  const startDateForHistory = getWeeksAgo(numberOfWeeks);
-  return getHistorySince(guildId, startDateForHistory);
+export async function getMatchHistory(guildId) {
+  const pageSize = 1000;
+  const history = [];
+  for (let offset = 0; ; offset += pageSize) {
+    const { data, error } = await supabaseClient
+      .from('coffee_match_history')
+      .select('user_a, user_b, last_week')
+      .eq('guild_id', guildId)
+      .order('user_a').order('user_b')
+      .range(offset, offset + pageSize - 1);
+    if (error) throw error;
+    history.push(...data);
+    if (data.length < pageSize) return history;
+  }
 }
 
 export async function markPairingComplete(guildId, pairingId, completionMethod) {
@@ -552,6 +551,7 @@ export async function deleteGuildData(guildId) {
     'current_week_signups',
     'current_week_pairings',
     'history',
+    'coffee_match_history',
     'profiles'
   ];
 

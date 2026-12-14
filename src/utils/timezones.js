@@ -69,12 +69,6 @@ export function currentWeek() {
   return getCurrentWeekStart().toISOString().slice(0, 10);
 }
 
-export function getWeeksAgo(numberOfWeeks) {
-  const dateWeeksAgo = new Date();
-  dateWeeksAgo.setDate(dateWeeksAgo.getDate() - (numberOfWeeks * 7));
-  return dateWeeksAgo;
-}
-
 export function addWeeks(startDate, numberOfWeeks) {
   const dateWithWeeksAdded = new Date(startDate);
   dateWithWeeksAdded.setDate(dateWithWeeksAdded.getDate() + (numberOfWeeks * 7));

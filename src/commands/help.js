@@ -45,7 +45,8 @@ export async function execute(commandInteraction) {
       '• **AMERICAS** — North & South America\n' +
       '• **EMEA** — Europe, Middle East, Africa\n' +
       '• **APAC** — Asia Pacific\n\n' +
-      '*You\'ll be matched with someone in your timezone when possible. No-shows may result in a temporary ban from signups.*'
+      'We try to introduce you to at least one new person each week. We prefer someone new in your region, then someone new in another region. If everyone has met, we favor older matches.\n\n' +
+      '*No-shows may result in a temporary ban from signups.*'
     )
     .setFooter({ text: 'Let\'s build connections, one coffee chat at a time! ☕' })
     .setTimestamp();

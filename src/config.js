@@ -71,11 +71,6 @@ export const VC_CONFIG = {
   vcNamePrefix: "coffee-chat-",
 };
 
-export const MATCHING_CONFIG = {
-  historyWeeks: 12,
-  penaltyWeeks: 2,
-};
-
 const DEFAULT_SCHEDULE = {
   dayOfWeek: 1, // Monday
   startHour: 8,

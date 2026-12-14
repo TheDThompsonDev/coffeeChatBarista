@@ -16,6 +16,7 @@
     "@supabase/supabase-js": "^2.39.0",
     "discord.js": "^14.14.1",
     "dotenv": "^16.3.1",
+    "edmonds-blossom-fixed": "1.0.1",
     "node-cron": "^3.0.3"
   }
 }

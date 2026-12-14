@@ -131,7 +131,7 @@ export async function runMatchingForGuild(discordClient, guildId) {
     return;
   }
   
-  const createdPairings = await runMatching(guildId, eligibleSignups, discordClient);
+  const createdPairings = await runMatching(guildId, eligibleSignups);
   console.log(`[${guildId}] Created ${createdPairings.length} pairings`);
 
   await discordGuild.channels.fetch();

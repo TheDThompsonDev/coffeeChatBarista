@@ -13,7 +13,7 @@ export function regionPicker() {
     .setCustomId(`coffee:${week}:${region}`).setLabel(label).setStyle(ButtonStyle.Primary);
   return {
     content: '**Which region works best for you this week?**\n' +
-      'Choose one to finish signing up. We’ll try to match you with someone in the same region first.\n\n' +
+      'Choose one to finish signing up. We’ll look for someone new in your region first. You may meet someone in another region to avoid a repeat.\n\n' +
       '**Americas** · North and South America\n**EMEA** · Europe, Middle East and Africa\n**APAC** · Asia Pacific',
     components: [new ActionRowBuilder().addComponents(
       choice('AMERICAS', 'Americas'), choice('EMEA', 'EMEA'), choice('APAC', 'APAC')
@@ -29,7 +29,7 @@ export function signupPanel(settings, count) {
     .setDisabled(needsOpen && !open);
   const { endHour } = getResolvedSignupWindow(settings);
   const instructions = open
-    ? `Select **Join this week**, then choose your region to finish signing up. We’ll prioritize matches in your region.\n\nSignups close today at **${formatHour(endHour)} CT**. You can withdraw until then.`
+    ? `Select **Join this week**, then choose your region to finish signing up. We’ll look for someone new in your region first, then in another region before repeating a match.\n\nSignups close today at **${formatHour(endHour)} CT**. You can withdraw until then.`
     : 'Signups have closed. Use **My status** to check your match, even if your DMs are off.';
   const embed = new EmbedBuilder()
     .setColor(open ? '#6F4E37' : '#59636B')
