@@ -7,6 +7,20 @@ import { recordFailure } from './health.js';
 const lastEdit = new Map();
 const refreshTimers = new Map();
 
+export function regionPicker() {
+  const week = currentWeek();
+  const choice = (region, label) => new ButtonBuilder()
+    .setCustomId(`coffee:${week}:${region}`).setLabel(label).setStyle(ButtonStyle.Primary);
+  return {
+    content: '**Which region works best for you this week?**\n' +
+      'Choose one to finish signing up. We’ll try to match you with someone in the same region first.\n\n' +
+      '**Americas** · North and South America\n**EMEA** · Europe, Middle East and Africa\n**APAC** · Asia Pacific',
+    components: [new ActionRowBuilder().addComponents(
+      choice('AMERICAS', 'Americas'), choice('EMEA', 'EMEA'), choice('APAC', 'APAC')
+    )]
+  };
+}
+
 export function signupPanel(settings, count) {
   const week = currentWeek();
   const open = isSignupWindowOpen(settings);
@@ -15,7 +29,7 @@ export function signupPanel(settings, count) {
     .setDisabled(needsOpen && !open);
   const { endHour } = getResolvedSignupWindow(settings);
   const instructions = open
-    ? `Meet another community member for a coffee chat. Choose your region below, or use **Join this week** to reuse your saved region.\n\nSignups close today at **${formatHour(endHour)} CT**. You can withdraw until then.`
+    ? `Select **Join this week**, then choose your region to finish signing up. We’ll prioritize matches in your region.\n\nSignups close today at **${formatHour(endHour)} CT**. You can withdraw until then.`
     : 'Signups have closed. Use **My status** to check your match, even if your DMs are off.';
   const embed = new EmbedBuilder()
     .setColor(open ? '#6F4E37' : '#59636B')
@@ -26,12 +40,7 @@ export function signupPanel(settings, count) {
     embeds: [embed],
     components: [
       new ActionRowBuilder().addComponents(
-        button('saved', 'Join this week', ButtonStyle.Success),
-        button('AMERICAS', 'Americas', ButtonStyle.Primary),
-        button('EMEA', 'EMEA', ButtonStyle.Primary),
-        button('APAC', 'APAC', ButtonStyle.Primary)
-      ),
-      new ActionRowBuilder().addComponents(
+        button('join', 'Join this week', ButtonStyle.Success),
         button('status', 'My status', ButtonStyle.Secondary, false),
         button('help', 'How it works', ButtonStyle.Secondary, false),
         button('leave', 'Withdraw', ButtonStyle.Danger)

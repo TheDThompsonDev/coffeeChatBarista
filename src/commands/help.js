@@ -27,7 +27,7 @@ export async function execute(commandInteraction) {
       'Coffee Chat Barista pairs community members for weekly 1-on-1 coffee chats to build connections.\n\n' +
       '**Weekly Cycle:**\n' +
       `1. Signups open every **${signupWindow}**\n` +
-      'Choose a region on the signup post or use **Join this week** to reuse your saved region. You opt in separately each week. The ☕ role is for notifications only.\n' +
+      'Select **Join this week** and choose your region privately to finish signing up. Pick a region every week. The ☕ role is for notifications only.\n' +
       '2. Matches are created after signups close\n' +
       '3. Check your DMs or use **My status** for your partner and voice channel\n' +
       '4. Meet your partner anytime during the week\n' +

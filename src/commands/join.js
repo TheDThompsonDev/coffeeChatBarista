@@ -1,5 +1,5 @@
 import { MessageFlags, SlashCommandBuilder } from 'discord.js';
-import { queuePanelRefresh } from '../services/signupPanel.js';
+import { queuePanelRefresh, regionPicker } from '../services/signupPanel.js';
 import { recordFailure } from '../services/health.js';
 import { TIMEZONE_REGIONS } from '../config.js';
 import { isSignupWindowOpen, formatDate, getSignupWindowDescription } from '../utils/timezones.js';
@@ -33,7 +33,7 @@ export const data = new SlashCommandBuilder()
       )
   );
 
-export async function execute(commandInteraction, region = null) {
+export async function execute(commandInteraction, selectedTimezoneRegion = commandInteraction.options.getString('timezone')) {
   const guildId = commandInteraction.guildId;
   if (!guildId) {
     return await commandInteraction.reply({
@@ -42,9 +42,13 @@ export async function execute(commandInteraction, region = null) {
     });
   }
 
-  await commandInteraction.deferReply({ flags: MessageFlags.Ephemeral });
-
-  let selectedTimezoneRegion = region ?? commandInteraction.options.getString('timezone');
+  // Only replace a private picker. A public button or slash command needs its own private reply.
+  if (commandInteraction.message?.flags?.has(MessageFlags.Ephemeral)) {
+    await commandInteraction.deferUpdate();
+  } else {
+    await commandInteraction.deferReply({ flags: MessageFlags.Ephemeral });
+  }
+  const finish = content => commandInteraction.editReply({ content, components: [] });
   const userId = commandInteraction.user.id;
   const username = commandInteraction.user.username;
 
@@ -55,41 +59,30 @@ export async function execute(commandInteraction, region = null) {
       guildSettings?.pairings_channel_id
     );
     if (!guildIsConfigured) {
-      return commandInteraction.editReply({
-        content: '❌ Coffee Chat Barista hasn\'t been set up yet. Ask an admin to run `/coffee setup`.'
-      });
+      return finish('❌ Coffee Chat Barista hasn\'t been set up yet. Ask an admin to run `/coffee setup`.');
     }
 
     if (!isSignupWindowOpen(guildSettings)) {
-      return commandInteraction.editReply({
-        content: `❌ Signups are currently closed. They open every ${getSignupWindowDescription(guildSettings)}.`
-      });
+      return finish(`❌ Signups are currently closed. They open every ${getSignupWindowDescription(guildSettings)}.`);
     }
 
     const userProfile = await getProfile(guildId, userId);
     if (userProfile?.penalty_expires_at && new Date(userProfile.penalty_expires_at) > new Date()) {
       const penaltyExpiryDate = new Date(userProfile.penalty_expires_at);
 
-      return commandInteraction.editReply({
-        content: `❌ You are currently penalized for a no-show and cannot sign up.\n\nPenalty expires on **${formatDate(penaltyExpiryDate)}**.`
-      });
+      return finish(`❌ You are currently penalized for a no-show and cannot sign up.\n\nPenalty expires on **${formatDate(penaltyExpiryDate)}**.`);
     }
 
     const userAlreadySignedUp = await isSignedUp(guildId, userId);
     if (userAlreadySignedUp) {
-      return commandInteraction.editReply({
-        content: '❌ You\'re already signed up for this week\'s coffee chat!'
-      });
+      return finish(`You’re already signed up for this week (${userProfile?.timezone_region ?? 'see My status'}). To change regions, withdraw and join again before signups close.`);
     }
 
-    if (selectedTimezoneRegion === 'saved') selectedTimezoneRegion = userProfile?.timezone_region;
     if (!Object.values(TIMEZONE_REGIONS).includes(selectedTimezoneRegion)) {
-      return commandInteraction.editReply({
-        content: 'Choose Americas, EMEA or APAC on the signup post first. We’ll remember your choice for next time.'
-      });
+      return commandInteraction.editReply(regionPicker());
     }
     if (!isSignupWindowOpen(guildSettings)) {
-      return commandInteraction.editReply({ content: 'Signups just closed. Please try again next week.' });
+      return finish('Signups just closed. Please try again next week.');
     }
     await upsertProfile(guildId, userId, username, selectedTimezoneRegion);
     await addSignup(guildId, userId);
@@ -103,16 +96,12 @@ export async function execute(commandInteraction, region = null) {
       ? ''
       : `\n\nYou're signup **#${currentSignupCount}** this week.`;
 
-    return commandInteraction.editReply({
-      content: `☕ You're signed up for this week's coffee chat! (${selectedTimezoneRegion} timezone)${countMessage}`
-    });
+    return finish(`☕ You're signed up for this week's coffee chat! (${selectedTimezoneRegion} region)${countMessage}`);
   } catch (joinCommandError) {
     if (joinCommandError?.code === '23505') {
-      return commandInteraction.editReply({ content: "You're already signed up for this week." });
+      return finish("You're already signed up for this week.");
     }
     recordFailure(commandInteraction.client, 'Repeated failures signing people up.', joinCommandError);
-    return commandInteraction.editReply({
-      content: '❌ Could not confirm your signup. Check \`/coffee status\` and try again if needed.'
-    });
+    return finish('❌ Could not confirm your signup. Check \`/coffee status\` and try again if needed.');
   }
 }

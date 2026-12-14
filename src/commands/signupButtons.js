@@ -18,7 +18,9 @@ export async function handleSignupButton(interaction) {
   if (action === 'status') return status(interaction);
   if (action === 'help') return help(interaction);
   if (action === 'leave') return leave(interaction);
-  if (action === 'saved' || Object.values(TIMEZONE_REGIONS).includes(action)) {
+  // Older posts used "saved" for Join. They must ask for a region too.
+  if (action === 'join' || action === 'saved') return join(interaction, null);
+  if (Object.values(TIMEZONE_REGIONS).includes(action)) {
     return join(interaction, action);
   }
 }

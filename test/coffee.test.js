@@ -158,32 +158,48 @@ test('Central week changes at Monday midnight, including daylight saving time', 
   assert.equal(currentWeek(), '2027-03-15');
 });
 
-test('before close all seven controls are available, then only status and help remain', t => {
+test('the public post offers Join but no region shortcuts, then only status and help after close', t => {
   setupJoin(t);
   const render = () => JSON.parse(JSON.stringify(signupPanel(active, 12)));
   const panel = render();
   assert.match(panel.embeds[0].description, /12 people/);
   const buttons = panel.components.flatMap(row => row.components);
-  assert.equal(buttons.length, 7);
+  assert.deepEqual(buttons.map(b => b.label), ['Join this week', 'My status', 'How it works', 'Withdraw']);
+  assert.equal(buttons[0].custom_id, 'coffee:' + week + ':join');
   assert.ok(buttons.every(button => button.custom_id.startsWith('coffee:' + week) && !button.disabled));
   t.mock.timers.tick(5 * 3600_000);
   assert.deepEqual(render().components.flatMap(row => row.components).filter(b => !b.disabled)
     .map(b => b.label), ['My status', 'How it works']);
 });
 
-test('saved region only enrolls on explicit click, with a private response', async t => {
-  const { interaction, calls, writes } = setupJoin(t, { profile: { timezone_region: 'APAC' } });
-  assert.equal(writes.length, 0);
-  interaction.customId = 'coffee:' + week + ':saved';
-  assert.match(await handleSignupButton(interaction), /signed up.*APAC/);
-  assert.deepEqual(calls[0], { flags: MessageFlags.Ephemeral });
-  assert.equal(writes[0].timezone_region, 'APAC');
-});
+for (const action of ['join', 'saved']) {
+  test(action + ' prompts returning members privately and only saves the region selected this week', async t => {
+    const { interaction, calls, writes } = setupJoin(t, { profile: { timezone_region: 'APAC' } });
+    delete interaction.options;
+    interaction.customId = 'coffee:' + week + ':' + action;
+    interaction.editReply = async payload => JSON.parse(JSON.stringify(payload));
+    const picker = await handleSignupButton(interaction);
+    assert.deepEqual(calls[0], { flags: MessageFlags.Ephemeral });
+    assert.match(picker.content, /Choose one to finish/);
+    assert.deepEqual(writes, []);
+    const choices = picker.components[0].components;
+    assert.deepEqual(choices.map(button => button.label), ['Americas', 'EMEA', 'APAC']);
+    interaction.customId = choices[1].custom_id;
+    interaction.message = { flags: new Set([MessageFlags.Ephemeral]) };
+    interaction.deferUpdate = t.mock.fn();
+    const confirmation = await handleSignupButton(interaction);
+    assert.equal(interaction.deferUpdate.mock.callCount(), 1);
+    assert.deepEqual(confirmation.components, []);
+    assert.match(confirmation.content, /signed up.*EMEA/);
+    assert.equal(writes[0].timezone_region, 'EMEA');
+    assert.deepEqual(writes[1], { guild_id: 'guild', user_id: '123' });
+  });
+}
 
 test('first-time members must pick a region and stale posts never enroll them', async t => {
   const { interaction, writes } = setupJoin(t);
-  interaction.customId = 'coffee:' + week + ':saved';
-  assert.match(await handleSignupButton(interaction), /Choose Americas/);
+  interaction.customId = 'coffee:' + week + ':join';
+  assert.match(await handleSignupButton(interaction), /Which region/);
   interaction.customId = 'coffee:2026-12-07:AMERICAS';
   interaction.reply = async options => options.content;
   assert.match(await handleSignupButton(interaction), /expired/);
@@ -191,6 +207,23 @@ test('first-time members must pick a region and stale posts never enroll them', 
   interaction.customId = 'coffee:' + week + ':AMERICAS';
   assert.match(await handleSignupButton(interaction), /signed up.*AMERICAS/);
   assert.equal(writes.length, 2);
+});
+
+test('choosing a region after close cannot finish an earlier signup prompt', async t => {
+  const { interaction, writes } = setupJoin(t);
+  interaction.customId = 'coffee:' + week + ':join';
+  assert.match(await handleSignupButton(interaction), /Which region/);
+  t.mock.timers.tick(5 * 3600_000);
+  interaction.customId = 'coffee:' + week + ':APAC';
+  assert.match(await handleSignupButton(interaction), /closed/);
+  assert.deepEqual(writes, []);
+});
+
+test('an existing signup keeps its region if Join is clicked again', async t => {
+  const { interaction, writes } = setupJoin(t, { duplicate: true, profile: { timezone_region: 'AMERICAS' } });
+  interaction.customId = 'coffee:' + week + ':join';
+  assert.match(await handleSignupButton(interaction), /already signed up.*AMERICAS/);
+  assert.deepEqual(writes, []);
 });
 
 test('penalties apply to button clicks too', async t => {

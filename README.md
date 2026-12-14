@@ -25,7 +25,7 @@ A Discord bot for facilitating weekly random 1-on-1 coffee chats in developer co
    - Pairings channel  
    - Moderator role
    - Role to ping for signups
-3. Members can choose a region on the weekly post or use `/coffee join`. **Join this week** uses a previously saved region. It takes an explicit click each week. The ☕ reaction only subscribes members to alerts.
+3. **Join this week** opens a private region picker. Members must choose Americas, EMEA or APAC each week to complete signup. They can also use `/coffee join` with a region. The ☕ reaction only subscribes members to alerts.
 4. **My status** shows the match privately even if DMs are disabled. **Withdraw** works until signups close. The count refreshes after changes and the bot disables signup buttons at closing time.
 
 ## Commands
