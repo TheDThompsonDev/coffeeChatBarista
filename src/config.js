@@ -33,6 +33,10 @@ function decodeJwtPayload(token) {
   }
 }
 
+if (process.env.SUPABASE_SERVICE_KEY.startsWith("sb_publishable_")) {
+  throw new Error("SUPABASE_SERVICE_KEY must be a server-side key.");
+}
+
 const supabaseServiceKeyPayload = decodeJwtPayload(
   process.env.SUPABASE_SERVICE_KEY,
 );
@@ -76,13 +80,6 @@ const DEFAULT_SCHEDULE = {
   dayOfWeek: 1, // Monday
   startHour: 8,
   endHour: 14,
-};
-
-export const CRON_SCHEDULES = {
-  signupAnnouncement: `0 ${DEFAULT_SCHEDULE.startHour} * * ${DEFAULT_SCHEDULE.dayOfWeek}`,
-  matching: `0 ${DEFAULT_SCHEDULE.endHour} * * ${DEFAULT_SCHEDULE.dayOfWeek}`,
-  weeklyReset: "59 23 * * 0",
-  reminder: "0 10 * * 4",
 };
 
 export const SIGNUP_WINDOW = {

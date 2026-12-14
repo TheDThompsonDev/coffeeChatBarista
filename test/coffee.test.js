@@ -10,6 +10,11 @@ Object.assign(process.env, {
   SUPABASE_SERVICE_KEY: 'test'
 });
 
+const { currentWeek } = await import('../src/utils/timezones.js');
+const { dueJobs, pollGuild } = await import('../src/scheduler/jobs.js');
+const { signupPanel, refreshSignupPanel, postSignupAnnouncement } = await import('../src/services/signupPanel.js');
+const { handleSignupButton } = await import('../src/commands/signupButtons.js');
+const { alertOwner, initializeHealth } = await import('../src/services/health.js');
 const { filterLeftUsers } = await import('../src/services/matching.js');
 const { execute: join } = await import('../src/commands/join.js');
 const { initializeReactionRoleTracking } = await import('../src/services/reactionRoles.js');
@@ -75,7 +80,7 @@ test('partial coffee reactions sync the notification role only on the panel', as
   assert.deepEqual(fetchMember.mock.calls[0].arguments[0], { user: user.id, force: true });
 });
 
-function setupJoin(t, { hour = 16, duplicate = false, countFails = false } = {}) {
+function setupJoin(t, { hour = 16, duplicate = false, countFails = false, profile = null } = {}) {
   // Monday in December, UTC is six hours ahead of Central.
   t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 11, 14, hour) });
   const calls = [];
@@ -84,6 +89,7 @@ function setupJoin(t, { hour = 16, duplicate = false, countFails = false } = {})
     const table = new URL(url).pathname.split('/').pop();
     calls.push(method + ' ' + table);
     if (table === 'guild_settings') return Response.json(settings);
+    if (table === 'profiles' && method === 'GET' && profile) return Response.json(profile);
     if (method === 'POST') {
       writes.push(JSON.parse(body));
       return Response.json(JSON.parse(body));
@@ -133,4 +139,180 @@ test('join closes at the configured Central end hour', async t => {
   const { interaction, writes } = setupJoin(t, { hour: 21 });
   assert.match(await join(interaction), /closed.*Monday from 10:00 AM to 3:00 PM CT/);
   assert.deepEqual(writes, []);
+});
+
+const week = '2026-12-14';
+const active = {
+  ...settings, guild_id: 'guild', signup_message_channel_id: '1', signup_message_id: 'post',
+  last_signup_announcement_week: week, last_cleanup_week: week
+};
+
+test('Central week changes at Monday midnight, including daylight saving time', t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-14T05:59:59Z') });
+  assert.equal(currentWeek(), '2026-12-07');
+  t.mock.timers.tick(1000);
+  assert.equal(currentWeek(), week);
+  t.mock.timers.setTime(Date.parse('2027-03-15T04:59:59Z'));
+  assert.equal(currentWeek(), '2027-03-08');
+  t.mock.timers.tick(1000);
+  assert.equal(currentWeek(), '2027-03-15');
+});
+
+test('before close all seven controls are available, then only status and help remain', t => {
+  setupJoin(t);
+  const render = () => JSON.parse(JSON.stringify(signupPanel(active, 12)));
+  const panel = render();
+  assert.match(panel.embeds[0].description, /12 people/);
+  const buttons = panel.components.flatMap(row => row.components);
+  assert.equal(buttons.length, 7);
+  assert.ok(buttons.every(button => button.custom_id.startsWith('coffee:' + week) && !button.disabled));
+  t.mock.timers.tick(5 * 3600_000);
+  assert.deepEqual(render().components.flatMap(row => row.components).filter(b => !b.disabled)
+    .map(b => b.label), ['My status', 'How it works']);
+});
+
+test('saved region only enrolls on explicit click, with a private response', async t => {
+  const { interaction, calls, writes } = setupJoin(t, { profile: { timezone_region: 'APAC' } });
+  assert.equal(writes.length, 0);
+  interaction.customId = 'coffee:' + week + ':saved';
+  assert.match(await handleSignupButton(interaction), /signed up.*APAC/);
+  assert.deepEqual(calls[0], { flags: MessageFlags.Ephemeral });
+  assert.equal(writes[0].timezone_region, 'APAC');
+});
+
+test('first-time members must pick a region and stale posts never enroll them', async t => {
+  const { interaction, writes } = setupJoin(t);
+  interaction.customId = 'coffee:' + week + ':saved';
+  assert.match(await handleSignupButton(interaction), /Choose Americas/);
+  interaction.customId = 'coffee:2026-12-07:AMERICAS';
+  interaction.reply = async options => options.content;
+  assert.match(await handleSignupButton(interaction), /expired/);
+  assert.deepEqual(writes, []);
+  interaction.customId = 'coffee:' + week + ':AMERICAS';
+  assert.match(await handleSignupButton(interaction), /signed up.*AMERICAS/);
+  assert.equal(writes.length, 2);
+});
+
+test('penalties apply to button clicks too', async t => {
+  const { interaction, writes } = setupJoin(t, { profile: { penalty_expires_at: '2026-12-21' } });
+  interaction.customId = 'coffee:' + week + ':EMEA';
+  assert.match(await handleSignupButton(interaction), /penalized/);
+  assert.deepEqual(writes, []);
+});
+
+test('withdrawal and membership checks only touch the current guild and week', async t => {
+  const { interaction } = setupJoin(t, { duplicate: true });
+  const fetchMock = globalThis.fetch;
+  interaction.customId = 'coffee:' + week + ':leave';
+  await handleSignupButton(interaction);
+  const requests = fetchMock.mock.calls.slice(1).map(c => c.arguments);
+  assert.deepEqual(requests.map(([, opts]) => opts.method), ['GET', 'DELETE']);
+  for (const [url] of requests) {
+    const params = new URL(url).searchParams;
+    assert.equal(params.get('week_of'), 'eq.' + week);
+    assert.equal(params.get('guild_id'), 'eq.guild');
+    assert.equal(params.get('user_id'), 'eq.123');
+  }
+});
+
+test('refresh updates the existing post without pinging the role or sending a second post', async t => {
+  setupJoin(t);
+  const edit = t.mock.fn();
+  const client = { channels: { fetch: async () => ({ guildId: 'guild', messages: { edit } }) } };
+  await refreshSignupPanel(client, active, true);
+  await refreshSignupPanel(client, active, true);
+  assert.equal(edit.mock.callCount(), 1);
+  const [id, payload] = edit.mock.calls[0].arguments;
+  assert.equal(id, 'post');
+  assert.deepEqual(payload.allowedMentions, { parse: [] });
+  assert.match(payload.embeds[0].data.description, /1 person/);
+});
+
+test('disconnected bot or unavailable signup database prevents announcement', async t => {
+  setupJoin(t, { countFails: true });
+  const send = t.mock.fn();
+  const client = { isReady: () => false, channels: { fetch: async () => ({ guildId: 'guild', send }) } };
+  await assert.rejects(postSignupAnnouncement(client, 'guild'));
+  await pollGuild(client, active);
+  assert.equal(send.mock.callCount(), 0);
+});
+
+test('missed jobs recover only within this week and respect persisted markers', t => {
+  setupJoin(t, { hour: 19 });
+  assert.equal(dueJobs(settings).announce, true);
+  assert.deepEqual(dueJobs(active), { announce: false, cleanup: false, match: false, remind: false });
+  t.mock.timers.tick(24 * 3600_000);
+  assert.equal(dueJobs(active).match, true);
+  assert.equal(dueJobs(settings).announce, false);
+  const matched = { ...active, last_matching_week: week };
+  assert.equal(dueJobs(matched).match, false);
+  t.mock.timers.tick(24 * 3600_000);
+  assert.equal(dueJobs(matched).remind, true);
+  assert.equal(dueJobs({ ...matched, last_reminder_week: week }).remind, false);
+  t.mock.timers.tick(5 * 24 * 3600_000);
+  assert.equal(dueJobs(matched).remind, false);
+  assert.equal(dueJobs(matched).announce, true);
+});
+
+test('owner alerts are private, rate limited and tolerate short reconnects', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const handlers = {};
+  const send = t.mock.fn();
+  const client = {
+    application: { owner: { id: 'owner' } }, users: { send },
+    isReady: () => false, on: (name, handler) => { handlers[name] = handler; }
+  };
+  initializeHealth(client);
+  handlers.shardDisconnect();
+  handlers.shardResume();
+  t.mock.timers.tick(61000);
+  assert.equal(send.mock.callCount(), 0);
+  handlers.shardDisconnect();
+  t.mock.timers.tick(61000);
+  assert.equal(send.mock.callCount(), 1);
+  assert.equal(send.mock.calls[0].arguments[0], 'owner');
+  await alertOwner(client, 'Database unavailable');
+  await alertOwner(client, 'Database unavailable');
+  assert.equal(send.mock.callCount(), 2);
+});
+
+test('a restart after saving pairings resumes delivery without creating new matches', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-15T16:00:00Z') });
+  const settings = { ...active, signup_message_id: null, last_healthy_at: new Date().toISOString() };
+  const patches = [];
+  t.mock.method(globalThis, 'fetch', async (url, { method, body }) => {
+    const table = new URL(url).pathname.split('/').pop();
+    if (method === 'PATCH') {
+      const patch = JSON.parse(body);
+      patches.push(patch);
+      return patch.job_claim_until ? Response.json(settings) : new Response(null, { status: 204 });
+    }
+    if (method !== 'GET') throw new Error('Unexpected mutation');
+    if (table === 'guild_settings') return Response.json(settings);
+    if (table === 'current_week_pairings') {
+      return Response.json([{ id: 9, user_a: '1', user_b: '2', assigned_vc: 'room', publication_pending: true }]);
+    }
+    throw new Error('Unexpected read');
+  });
+  const send = t.mock.fn();
+  const dm = t.mock.fn();
+  const client = {
+    isReady: () => true,
+    channels: { fetch: async () => ({ send }) },
+    guilds: { fetch: async () => ({ members: { fetch: async () => ({ send: dm }) } }) }
+  };
+  await pollGuild(client, settings);
+  assert.equal(send.mock.callCount(), 2);
+  assert.equal(dm.mock.callCount(), 2);
+  assert.deepEqual(patches.slice(1), [
+    { publication_pending: false }, { last_matching_week: week }, { job_claim_until: null }
+  ]);
+});
+
+test('a disconnected client never announces even if the database is healthy', async t => {
+  setupJoin(t);
+  const send = t.mock.fn();
+  const client = { isReady: () => false, channels: { fetch: async () => ({ guildId: 'guild', send }) } };
+  await assert.rejects(postSignupAnnouncement(client, 'guild'), /disconnected/);
+  assert.equal(send.mock.callCount(), 0);
 });

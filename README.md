@@ -25,7 +25,8 @@ A Discord bot for facilitating weekly random 1-on-1 coffee chats in developer co
    - Pairings channel  
    - Moderator role
    - Role to ping for signups
-3. **Done!** Members can now use `/coffee join` to sign up
+3. Members can choose a region on the weekly post or use `/coffee join`. **Join this week** uses a previously saved region. It takes an explicit click each week. The ☕ reaction only subscribes members to alerts.
+4. **My status** shows the match privately even if DMs are disabled. **Withdraw** works until signups close. The count refreshes after changes and the bot disables signup buttons at closing time.
 
 ## Commands
 
@@ -39,7 +40,7 @@ A Discord bot for facilitating weekly random 1-on-1 coffee chats in developer co
 | `/coffee leaderboard` | See top coffee chat participants |
 | `/coffee help` | See how the bot works and all commands |
 | `/coffee report @user` | Report a no-show partner (goes to admin review) |
-| `/coffee admin announce` | Manually send signup announcement |
+| `/coffee admin announce` | Publish or refresh the open signup post |
 | `/coffee admin say <message>` | Post a custom message from the bot |
 | `/coffee admin reset` | Clear all signups |
 | `/coffee admin list` | View current week's signups |
@@ -68,16 +69,14 @@ DISCORD_CLIENT_ID=your_application_id
 SUPABASE_URL=your_supabase_url
 SUPABASE_SERVICE_KEY=your_server_side_service_role_key
 TZ=America/Chicago
-# Optional launch-week override cutoff (after this, schedule reverts to Monday)
-COFFEE_LAUNCH_OVERRIDE_UNTIL=2026-02-20T00:00:00-06:00
 ```
 
 ### Database Setup
 
-1. Create a Supabase project
-2. Run `database-migration.sql` in the SQL Editor
-3. (Optional, test data only) Run `database-clean-slate.sql` to wipe all existing bot data before launch
-4. Deploy the bot to Railway, Render, or any Node.js host
+1. For an existing multi-server install, run `database-weekly.sql` in Supabase before deploying this release. It needs the original tables with `created_at` timestamps on signups, pairings and reports. Earlier single-server installations need `database-migration.sql` first.
+2. Use a Supabase server secret or service role key. Public keys cannot access these six tables. Keep the secret out of Git and all client apps.
+3. Run a persistent Node.js worker on Railway or another host. Keep the bot above its notification role. Give it View Channel, Send Messages, Embed Links and Manage Roles. Use Read Message History for the reaction panel.
+4. Monitor the Railway logs. The bot privately alerts the Discord application owner after a sustained disconnect or three errors of the same type in ten minutes. Repeat alerts are limited to once per type every 30 minutes. Delivery requires working Discord REST access and open DMs. A stopped worker can only report a missed heartbeat after recovery.
 
 ### Installation
 
@@ -94,7 +93,8 @@ Each server has its own schedule:
 - **Signup announcement + signup window open** at configured `day + start_hour`
 - **Matching runs** at configured `day + end_hour`
 - **Reminder DMs** run 2 days after signup day at **10:00 AM CT**
-- **Weekly reset** runs Sunday **11:59 PM CT** globally
+- **Weekly reset** starts Monday at midnight CT. Only signups and matches from the same server and Central calendar week count. Cleanup runs on the first successful poll of the new week.
+- The worker polls every minute, on startup and after reconnection. It catches up during an open signup window, resumes missed matching within the week, and retries unfinished match posts without reshuffling. A crashed worker's job claim expires after ten minutes. Reminders do not cross the Monday reset.
 
 Use `/coffee admin schedule` to view the current schedule, or set `day`, `start_hour`, and/or `end_hour` to change it for holidays and special weeks.
 

@@ -1,4 +1,4 @@
-import { SlashCommandBuilder, EmbedBuilder } from 'discord.js';
+import { MessageFlags, SlashCommandBuilder, EmbedBuilder } from 'discord.js';
 import { getSignupWindowDescription } from '../utils/timezones.js';
 import { getGuildSettings } from '../services/guildSettings.js';
 
@@ -14,6 +14,7 @@ export const data = new SlashCommandBuilder()
   );
 
 export async function execute(commandInteraction) {
+  await commandInteraction.deferReply({ flags: MessageFlags.Ephemeral });
   const guildSettings = commandInteraction.guildId
     ? await getGuildSettings(commandInteraction.guildId).catch(() => null)
     : null;
@@ -26,8 +27,9 @@ export async function execute(commandInteraction) {
       'Coffee Chat Barista pairs community members for weekly 1-on-1 coffee chats to build connections.\n\n' +
       '**Weekly Cycle:**\n' +
       `1. Signups open every **${signupWindow}**\n` +
+      'Choose a region on the signup post or use **Join this week** to reuse your saved region. You opt in separately each week. The ☕ role is for notifications only.\n' +
       '2. Matches are created after signups close\n' +
-      '3. You\'ll receive a DM with your partner and assigned voice channel\n' +
+      '3. Check your DMs or use **My status** for your partner and voice channel\n' +
       '4. Meet your partner anytime during the week\n' +
       '5. Your chat is auto-logged when you use your assigned VC together, or you can run `/coffee complete`\n' +
       '6. If your partner doesn\'t show, use `/coffee report @user` (moderators review reports before penalties)\n\n' +
@@ -48,8 +50,7 @@ export async function execute(commandInteraction) {
     .setFooter({ text: 'Let\'s build connections, one coffee chat at a time! ☕' })
     .setTimestamp();
   
-  await commandInteraction.reply({
-    embeds: [helpEmbed],
-    ephemeral: true
+  await commandInteraction.editReply({
+    embeds: [helpEmbed]
   });
 }

@@ -1,4 +1,6 @@
 import { Client, GatewayIntentBits, REST, Routes, Collection, EmbedBuilder, Partials } from 'discord.js';
+import { handleSignupButton } from './commands/signupButtons.js';
+import { initializeHealth, recordFailure } from './services/health.js';
 import { discord } from './config.js';
 import { initializeJobs } from './scheduler/jobs.js';
 import { deleteGuildData } from './services/database.js';
@@ -32,6 +34,7 @@ const discordClient = new Client({
 });
 
 discordClient.commands = new Collection();
+initializeHealth(discordClient);
 
 function buildCoffeeCommandWithAllSubcommands() {
   const coffeeSlashCommand = joinCommand.data;
@@ -68,6 +71,17 @@ async function registerSlashCommandsGlobally() {
 }
 
 discordClient.on('interactionCreate', async (receivedInteraction) => {
+  if (receivedInteraction.isButton()) {
+    try {
+      await handleSignupButton(receivedInteraction);
+    } catch (error) {
+      recordFailure(discordClient, 'Repeated signup button failures.', error);
+      const content = 'Could not confirm the change. Check /coffee status before trying again.';
+      if (receivedInteraction.deferred) await receivedInteraction.editReply({ content });
+      else if (!receivedInteraction.replied) await receivedInteraction.reply({ content, ephemeral: true });
+    }
+    return;
+  }
   if (!receivedInteraction.isChatInputCommand()) return;
   
   if (receivedInteraction.commandName !== 'coffee') return;

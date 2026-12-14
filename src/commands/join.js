@@ -1,9 +1,10 @@
 import { MessageFlags, SlashCommandBuilder } from 'discord.js';
+import { queuePanelRefresh } from '../services/signupPanel.js';
+import { recordFailure } from '../services/health.js';
 import { TIMEZONE_REGIONS } from '../config.js';
 import { isSignupWindowOpen, formatDate, getSignupWindowDescription } from '../utils/timezones.js';
 import { 
   upsertProfile, 
-  isPenalized, 
   getProfile, 
   addSignup, 
   isSignedUp,
@@ -32,7 +33,7 @@ export const data = new SlashCommandBuilder()
       )
   );
 
-export async function execute(commandInteraction) {
+export async function execute(commandInteraction, region = null) {
   const guildId = commandInteraction.guildId;
   if (!guildId) {
     return await commandInteraction.reply({
@@ -43,7 +44,7 @@ export async function execute(commandInteraction) {
 
   await commandInteraction.deferReply({ flags: MessageFlags.Ephemeral });
 
-  const selectedTimezoneRegion = commandInteraction.options.getString('timezone');
+  let selectedTimezoneRegion = region ?? commandInteraction.options.getString('timezone');
   const userId = commandInteraction.user.id;
   const username = commandInteraction.user.username;
 
@@ -65,9 +66,8 @@ export async function execute(commandInteraction) {
       });
     }
 
-    const userIsCurrentlyPenalized = await isPenalized(guildId, userId);
-    if (userIsCurrentlyPenalized) {
-      const userProfile = await getProfile(guildId, userId);
+    const userProfile = await getProfile(guildId, userId);
+    if (userProfile?.penalty_expires_at && new Date(userProfile.penalty_expires_at) > new Date()) {
       const penaltyExpiryDate = new Date(userProfile.penalty_expires_at);
 
       return commandInteraction.editReply({
@@ -82,8 +82,18 @@ export async function execute(commandInteraction) {
       });
     }
 
+    if (selectedTimezoneRegion === 'saved') selectedTimezoneRegion = userProfile?.timezone_region;
+    if (!Object.values(TIMEZONE_REGIONS).includes(selectedTimezoneRegion)) {
+      return commandInteraction.editReply({
+        content: 'Choose Americas, EMEA or APAC on the signup post first. We’ll remember your choice for next time.'
+      });
+    }
+    if (!isSignupWindowOpen(guildSettings)) {
+      return commandInteraction.editReply({ content: 'Signups just closed. Please try again next week.' });
+    }
     await upsertProfile(guildId, userId, username, selectedTimezoneRegion);
     await addSignup(guildId, userId);
+    queuePanelRefresh(commandInteraction.client, guildId);
 
     const currentSignupCount = await getSignupCount(guildId).catch(error => {
       console.warn('Signup saved but count unavailable:', error);
@@ -97,15 +107,12 @@ export async function execute(commandInteraction) {
       content: `☕ You're signed up for this week's coffee chat! (${selectedTimezoneRegion} timezone)${countMessage}`
     });
   } catch (joinCommandError) {
-    console.error('Error in /coffee join:', joinCommandError);
-    const outdatedSchema =
-      joinCommandError?.code === 'PGRST204' &&
-      joinCommandError.message?.includes("'profiles'");
-
+    if (joinCommandError?.code === '23505') {
+      return commandInteraction.editReply({ content: "You're already signed up for this week." });
+    }
+    recordFailure(commandInteraction.client, 'Repeated failures signing people up.', joinCommandError);
     return commandInteraction.editReply({
-      content: outdatedSchema
-        ? '❌ Database schema is out of date for this command. Please ask the bot operator to re-run \`database-migration.sql\`, then try again.'
-        : '❌ An error occurred while signing you up. Please try again later.'
+      content: '❌ Could not confirm your signup. Check \`/coffee status\` and try again if needed.'
     });
   }
 }

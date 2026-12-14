@@ -61,9 +61,12 @@ export function getCurrentWeekStart() {
   const daysToSubtractToGetMonday = dayOfWeek === 0 ? 6 : dayOfWeek - 1;
 
   centralTime.setDate(centralTime.getDate() - daysToSubtractToGetMonday);
-  centralTime.setHours(0, 0, 0, 0);
+  // Encode the Central calendar date without applying the host's UTC offset.
+  return new Date(Date.UTC(centralTime.getFullYear(), centralTime.getMonth(), centralTime.getDate()));
+}
 
-  return centralTime;
+export function currentWeek() {
+  return getCurrentWeekStart().toISOString().slice(0, 10);
 }
 
 export function getWeeksAgo(numberOfWeeks) {
@@ -89,7 +92,7 @@ export function formatDate(dateToFormat) {
 }
 
 export function formatHour(hour24) {
-  const hour12 = hour24 > 12 ? hour24 - 12 : hour24;
+  const hour12 = hour24 % 12 || 12;
   const amPm = hour24 >= 12 ? 'PM' : 'AM';
   return `${hour12}:00 ${amPm}`;
 }

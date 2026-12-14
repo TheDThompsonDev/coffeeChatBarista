@@ -1,158 +1,118 @@
 import cron from 'node-cron';
-import { CRON_SCHEDULES } from '../config.js';
-import { postSignupAnnouncement, postPairings, postNotEnoughSignups, sendPairingDMs, sendReminderDMs } from '../services/announcements.js';
-import { 
-  getSignupsWithProfiles, 
-  clearAllSignups, 
-  clearAllPairings,
-  savePairings,
-  getAllPairings,
-  getIncompletePairings,
-  expirePendingReports
+import { postPairings, postNotEnoughSignups, sendPairingDMs, sendReminderDMs } from '../services/announcements.js';
+import { postSignupAnnouncement, refreshSignupPanel } from '../services/signupPanel.js';
+import { alertOwner, recordFailure } from '../services/health.js';
+import {
+  getSignupsWithProfiles, cleanupPreviousWeeks, savePairings, markPairingsPublished,
+  getAllPairings, getIncompletePairings
 } from '../services/database.js';
 import { runMatching, filterPenalized, filterLeftUsers } from '../services/matching.js';
-import { getAllConfiguredGuilds, markScheduledJobRun } from '../services/guildSettings.js';
-import { getCentralTimeNow, getCurrentWeekStart, getResolvedSignupWindow } from '../utils/timezones.js';
+import { getAllConfiguredGuilds, heartbeat, markScheduledJobRun, withJobClaim } from '../services/guildSettings.js';
+import { getCentralTimeNow, currentWeek, getResolvedSignupWindow } from '../utils/timezones.js';
 
-const CENTRAL_TIMEZONE = 'America/Chicago';
 const MINIMUM_SIGNUPS_FOR_MATCHING = 2;
-const SCHEDULE_POLL_CRON = '* * * * *';
-const REMINDER_OFFSET_DAYS = 2;
-const REMINDER_HOUR_CT = 10;
-const inMemoryScheduleJobRuns = new Set();
 
-function getWeekOfDateString(date) {
-  return date.toISOString().split('T')[0];
+// Compare positions within the Central Monday–Sunday week. Never re-open
+// a closed window or send a reminder for a previous week's pairing.
+export function dueJobs(settings) {
+  const now = getCentralTimeNow();
+  const week = currentWeek();
+  const { dayOfWeek, startHour, endHour } = getResolvedSignupWindow(settings);
+  const hour = ((now.getDay() + 6) % 7) * 24 + now.getHours();
+  const day = ((dayOfWeek + 6) % 7) * 24;
+  const matched = settings.last_matching_week === week;
+  return {
+    cleanup: settings.last_cleanup_week !== week,
+    announce: hour >= day + startHour && hour < day + endHour &&
+      settings.last_signup_announcement_week !== week && !matched,
+    match: hour >= day + endHour && !matched,
+    remind: hour >= day + 48 + 10 && matched && settings.last_reminder_week !== week
+  };
 }
 
-function createScheduleJobRunKey(guildId, jobType, weekOfDateString) {
-  return `${guildId}:${jobType}:${weekOfDateString}`;
+export function initializeJobs(client) {
+  let running = false;
+  async function poll() {
+    if (running || !client.isReady()) return;
+    running = true;
+    try {
+      const guilds = await getAllConfiguredGuilds();
+      for (const settings of guilds) {
+        if (!settings.pairings_channel_id || !client.isReady()) continue;
+        try {
+          await pollGuild(client, settings);
+        } catch (error) {
+          recordFailure(client, 'Repeated weekly scheduling failures.', error);
+        }
+      }
+    } catch (error) {
+      recordFailure(client, 'Repeated database connectivity failures.', error);
+    } finally {
+      running = false;
+    }
+  }
+
+  cron.schedule('* * * * *', poll, { timezone: 'America/Chicago' });
+  client.on('shardResume', poll);
+  void poll();
 }
 
-async function markScheduledJobRunSafely(guildId, jobType, weekOfDateString) {
-  const inMemoryRunKey = createScheduleJobRunKey(guildId, jobType, weekOfDateString);
-  inMemoryScheduleJobRuns.add(inMemoryRunKey);
+export async function pollGuild(client, settings) {
+  if (!client.isReady()) return;
+  const guildId = settings.guild_id;
+  const previous = Date.parse(settings.last_healthy_at);
+  if (!previous || Date.now() - previous >= 5 * 60_000) {
+    await heartbeat(guildId);
+    if (previous && Date.now() - previous > 12 * 60_000) {
+      void alertOwner(client, 'The weekly scheduler is back after a gap of more than 12 minutes. Checking for missed work.');
+    }
+  }
 
+  // A deleted signup message must never prevent matching.
   try {
-    await markScheduledJobRun(guildId, jobType, weekOfDateString);
-  } catch (markError) {
-    console.warn(
-      `[${guildId}] Could not persist ${jobType} schedule marker for week ${weekOfDateString}. ` +
-      `Falling back to in-memory dedupe until restart.`
-    );
-    console.warn(markError);
+    await refreshSignupPanel(client, settings);
+  } catch (error) {
+    recordFailure(client, 'Repeated errors updating the weekly signup count.', error);
   }
+
+  if (!Object.values(dueJobs(settings)).some(Boolean)) return;
+  await withJobClaim(guildId, async fresh => {
+    if (!client.isReady()) return;
+    const due = dueJobs(fresh);
+    const week = currentWeek();
+    if (due.cleanup) {
+      await cleanupPreviousWeeks(guildId, week);
+      await markScheduledJobRun(guildId, 'cleanup', week);
+    }
+    if (due.announce) await postSignupAnnouncement(client, guildId);
+    if (due.match) {
+      const existing = await getAllPairings(guildId);
+      const pending = existing.filter(pair => pair.publication_pending);
+      if (pending.length) {
+        await publishMatches(client, guildId, pending, week);
+      } else if (!existing.length && (fresh.last_signup_announcement_week === week ||
+        (await getSignupsWithProfiles(guildId)).length > 0)) {
+        await runMatchingForGuild(client, guildId);
+      }
+      await markScheduledJobRun(guildId, 'matching', week);
+    }
+    if (due.remind) {
+      const incomplete = await getIncompletePairings(guildId);
+      if (incomplete.length) await sendReminderDMs(client, guildId, incomplete);
+      await markScheduledJobRun(guildId, 'reminder', week);
+    }
+  });
 }
 
-export function initializeJobs(discordClient) {
-  console.log('Initializing cron jobs...');
-  
-  cron.schedule(SCHEDULE_POLL_CRON, async () => {
-    try {
-      await runDynamicScheduleForAllGuilds(discordClient);
-    } catch (dynamicSchedulerError) {
-      console.error('Error in dynamic schedule job:', dynamicSchedulerError);
-    }
-  }, {
-    timezone: CENTRAL_TIMEZONE
-  });
-  
-  cron.schedule(CRON_SCHEDULES.weeklyReset, async () => {
-    console.log('Running job: Weekly reset for all guilds');
-    try {
-      await runWeeklyResetForAllGuilds();
-    } catch (resetError) {
-      console.error('Error in weekly reset job:', resetError);
-    }
-  }, {
-    timezone: CENTRAL_TIMEZONE
-  });
-  
-  console.log('Cron jobs initialized:');
-  console.log(`- Dynamic schedule poll: ${SCHEDULE_POLL_CRON} CT`);
-  console.log(`- Weekly reset: ${CRON_SCHEDULES.weeklyReset} CT`);
-}
-
-async function runDynamicScheduleForAllGuilds(discordClient) {
-  const centralNow = getCentralTimeNow();
-  const currentDayOfWeek = centralNow.getDay();
-  const currentHourOfDay = centralNow.getHours();
-  const currentWeekOfDate = getWeekOfDateString(getCurrentWeekStart());
-  const configuredGuilds = await getAllConfiguredGuilds();
-
-  if (configuredGuilds.length === 0) {
-    return;
-  }
-
-  for (const guildSettings of configuredGuilds) {
-    const guildId = guildSettings.guild_id;
-    if (!guildSettings.announcements_channel_id || !guildSettings.pairings_channel_id) {
-      continue;
-    }
-
-    const signupWindow = getResolvedSignupWindow(guildSettings);
-    const signupInMemoryRunKey = createScheduleJobRunKey(guildId, 'signup_announcement', currentWeekOfDate);
-    const matchingInMemoryRunKey = createScheduleJobRunKey(guildId, 'matching', currentWeekOfDate);
-    const reminderInMemoryRunKey = createScheduleJobRunKey(guildId, 'reminder', currentWeekOfDate);
-
-    try {
-      const shouldRunSignupAnnouncement =
-        currentDayOfWeek === signupWindow.dayOfWeek &&
-        currentHourOfDay === signupWindow.startHour &&
-        guildSettings.last_signup_announcement_week !== currentWeekOfDate &&
-        !inMemoryScheduleJobRuns.has(signupInMemoryRunKey);
-
-      if (shouldRunSignupAnnouncement) {
-        await postSignupAnnouncement(discordClient, guildId);
-        await markScheduledJobRunSafely(guildId, 'signup_announcement', currentWeekOfDate);
-        console.log(`[${guildId}] Signup announcement complete for week ${currentWeekOfDate}`);
-      }
-
-      const shouldRunMatching =
-        currentDayOfWeek === signupWindow.dayOfWeek &&
-        currentHourOfDay === signupWindow.endHour &&
-        guildSettings.last_matching_week !== currentWeekOfDate &&
-        !inMemoryScheduleJobRuns.has(matchingInMemoryRunKey);
-
-      if (shouldRunMatching) {
-        const existingPairings = await getAllPairings(guildId);
-        if (existingPairings.length > 0) {
-          console.log(`[${guildId}] Skipping scheduled matching because pairings already exist for this week`);
-          await markScheduledJobRunSafely(guildId, 'matching', currentWeekOfDate);
-          continue;
-        }
-
-        await runMatchingForGuild(discordClient, guildId);
-        await markScheduledJobRunSafely(guildId, 'matching', currentWeekOfDate);
-        console.log(`[${guildId}] Matching complete for week ${currentWeekOfDate}`);
-      }
-
-      const reminderDayOfWeek = (signupWindow.dayOfWeek + REMINDER_OFFSET_DAYS) % 7;
-      const shouldRunReminder =
-        currentDayOfWeek === reminderDayOfWeek &&
-        currentHourOfDay === REMINDER_HOUR_CT &&
-        guildSettings.last_reminder_week !== currentWeekOfDate &&
-        !inMemoryScheduleJobRuns.has(reminderInMemoryRunKey);
-
-      if (shouldRunReminder) {
-        const incompletePairings = await getIncompletePairings(guildId);
-
-        if (incompletePairings.length > 0) {
-          await sendReminderDMs(discordClient, guildId, incompletePairings);
-        } else {
-          console.log(`[${guildId}] All pairings complete, no reminders needed`);
-        }
-
-        await markScheduledJobRunSafely(guildId, 'reminder', currentWeekOfDate);
-        console.log(`[${guildId}] Reminder processing complete for week ${currentWeekOfDate}`);
-      }
-    } catch (guildError) {
-      console.error(`Error in dynamic schedule job for guild ${guildId}:`, guildError);
-    }
-  }
+async function publishMatches(client, guildId, pairs, week) {
+  if (!client.isReady() || week !== currentWeek()) throw new Error('Cannot publish matches now');
+  await postPairings(client, guildId, pairs);
+  await sendPairingDMs(client, guildId, pairs);
+  await markPairingsPublished(guildId, week);
 }
 
 export async function runMatchingForGuild(discordClient, guildId) {
+  const week = currentWeek();
   console.log(`Starting matching process for guild ${guildId}...`);
   
   let eligibleSignups = await getSignupsWithProfiles(guildId);
@@ -177,13 +137,9 @@ export async function runMatchingForGuild(discordClient, guildId) {
   await discordGuild.channels.fetch();
   attachVoiceChannelIds(createdPairings, discordGuild);
   
-  await savePairings(guildId, createdPairings);
-  
-  await postPairings(discordClient, guildId, createdPairings);
-  
-  await sendPairingDMs(discordClient, guildId, createdPairings);
-  
-  console.log(`[${guildId}] Matching process complete`);
+  if (week !== currentWeek()) throw new Error('Week changed during matching');
+  const saved = await savePairings(guildId, createdPairings);
+  await publishMatches(discordClient, guildId, saved, week);
 }
 
 function attachVoiceChannelIds(pairings, discordGuild) {
@@ -219,22 +175,3 @@ function attachVoiceChannelIds(pairings, discordGuild) {
     }
   }
 }
-
-async function runWeeklyResetForAllGuilds() {
-  const configuredGuilds = await getAllConfiguredGuilds();
-  console.log(`Running weekly reset for ${configuredGuilds.length} guilds`);
-  
-  for (const guildSettings of configuredGuilds) {
-    try {
-      await expirePendingReports(guildSettings.guild_id);
-      await clearAllSignups(guildSettings.guild_id);
-      await clearAllPairings(guildSettings.guild_id);
-      console.log(`[${guildSettings.guild_id}] Weekly reset complete`);
-    } catch (guildError) {
-      console.error(`Error resetting guild ${guildSettings.guild_id}:`, guildError);
-    }
-  }
-  
-  console.log('Weekly reset complete for all guilds');
-}
-

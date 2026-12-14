@@ -1,10 +1,9 @@
-import { SlashCommandBuilder, EmbedBuilder } from 'discord.js';
+import { MessageFlags, SlashCommandBuilder, EmbedBuilder } from 'discord.js';
 import { formatDate } from '../utils/timezones.js';
 import { 
   getProfile, 
   isSignedUp, 
-  getUserPairing,
-  isPenalized 
+  getUserPairing
 } from '../services/database.js';
 import { isGuildConfigured } from '../services/guildSettings.js';
 
@@ -28,21 +27,21 @@ export async function execute(commandInteraction) {
     });
   }
 
+  await commandInteraction.deferReply({ flags: MessageFlags.Ephemeral });
   const userId = commandInteraction.user.id;
   
   try {
     const guildIsConfigured = await isGuildConfigured(guildId);
     if (!guildIsConfigured) {
-      return await commandInteraction.reply({
-        content: '❌ Coffee Chat Barista hasn\'t been set up yet. Ask an admin to run `/coffee setup`.',
-        ephemeral: true
+      return await commandInteraction.editReply({
+        content: '❌ Coffee Chat Barista hasn\'t been set up yet. Ask an admin to run `/coffee setup`.'
       });
     }
     
     const userProfile = await getProfile(guildId, userId);
     const userIsSignedUp = await isSignedUp(guildId, userId);
     const userCurrentPairing = await getUserPairing(guildId, userId);
-    const userIsCurrentlyPenalized = await isPenalized(guildId, userId);
+    const userIsCurrentlyPenalized = new Date(userProfile?.penalty_expires_at) > new Date();
     
     const statusEmbed = new EmbedBuilder()
       .setColor(COFFEE_BROWN_COLOR)
@@ -107,22 +106,16 @@ export async function execute(commandInteraction) {
     
     statusEmbed.setDescription(statusDescription);
     
-    await commandInteraction.reply({
-      embeds: [statusEmbed],
-      ephemeral: true
+    await commandInteraction.editReply({
+      embeds: [statusEmbed]
     });
     
   } catch (statusCommandError) {
     console.error('Error in /coffee status:', statusCommandError);
     const errorPayload = {
-      content: '❌ An error occurred while fetching your status. Please try again later.',
-      ephemeral: true
+      content: '❌ An error occurred while fetching your status. Please try again later.'
     };
 
-    if (commandInteraction.replied || commandInteraction.deferred) {
-      await commandInteraction.followUp(errorPayload);
-    } else {
-      await commandInteraction.reply(errorPayload);
-    }
+    await commandInteraction.editReply(errorPayload);
   }
 }

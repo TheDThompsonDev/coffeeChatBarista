@@ -1,6 +1,6 @@
 import { createClient } from '@supabase/supabase-js';
 import { supabase as supabaseConfig } from '../config.js';
-import { getCurrentWeekStart, getWeeksAgo, addWeeks } from '../utils/timezones.js';
+import { currentWeek, getWeeksAgo, addWeeks } from '../utils/timezones.js';
 
 const supabaseClient = createClient(supabaseConfig.url, supabaseConfig.serviceKey);
 
@@ -14,10 +14,6 @@ function isMissingProfilesUsernameColumnError(supabaseError) {
     supabaseError.message.includes("'username'") &&
     supabaseError.message.includes("'profiles'")
   );
-}
-
-function getWeekOfDateString(date) {
-  return date.toISOString().split('T')[0];
 }
 
 function createHistoryKey(record) {
@@ -165,6 +161,7 @@ export async function removeSignup(guildId, userId) {
     .from('current_week_signups')
     .delete()
     .eq('guild_id', guildId)
+    .eq('week_of', currentWeek())
     .eq('user_id', userId);
   
   if (error) throw error;
@@ -175,6 +172,7 @@ export async function isSignedUp(guildId, userId) {
     .from('current_week_signups')
     .select('user_id')
     .eq('guild_id', guildId)
+    .eq('week_of', currentWeek())
     .eq('user_id', userId)
     .single();
   
@@ -196,7 +194,8 @@ export async function getSignupsWithProfiles(guildId) {
         penalty_expires_at
       )
     `)
-    .eq('guild_id', guildId);
+    .eq('guild_id', guildId)
+    .eq('week_of', currentWeek());
   
   if (error) throw error;
   
@@ -211,7 +210,8 @@ export async function clearAllSignups(guildId) {
   const { error } = await supabaseClient
     .from('current_week_signups')
     .delete()
-    .eq('guild_id', guildId);
+    .eq('guild_id', guildId)
+    .eq('week_of', currentWeek());
   
   if (error) throw error;
 }
@@ -222,6 +222,7 @@ export async function savePairings(guildId, pairingsToSave) {
     user_a: pairing.user_a,
     user_b: pairing.user_b,
     user_c: pairing.user_c || null,
+    publication_pending: true,
     assigned_vc: pairing.assigned_vc,
     assigned_vc_channel_id: pairing.assigned_vc_channel_id || null
   }));
@@ -240,6 +241,7 @@ export async function getUserPairing(guildId, userId) {
     .from('current_week_pairings')
     .select('*')
     .eq('guild_id', guildId)
+    .eq('week_of', currentWeek())
     .or(`user_a.eq.${userId},user_b.eq.${userId},user_c.eq.${userId}`);
   
   if (error) throw error;
@@ -251,6 +253,7 @@ export async function getPairingById(guildId, pairingId) {
     .from('current_week_pairings')
     .select('*')
     .eq('guild_id', guildId)
+    .eq('week_of', currentWeek())
     .eq('id', pairingId)
     .maybeSingle();
 
@@ -263,6 +266,7 @@ export async function getAllPairings(guildId) {
     .from('current_week_pairings')
     .select('*')
     .eq('guild_id', guildId)
+    .eq('week_of', currentWeek())
     .order('id', { ascending: true });
   
   if (error) throw error;
@@ -273,7 +277,8 @@ export async function clearAllPairings(guildId) {
   const { error } = await supabaseClient
     .from('current_week_pairings')
     .delete()
-    .eq('guild_id', guildId);
+    .eq('guild_id', guildId)
+    .eq('week_of', currentWeek());
   
   if (error) throw error;
 }
@@ -306,7 +311,7 @@ export async function createManualPairing(
 export async function savePairingsToHistory(guildId, pairingsToSave) {
   if (pairingsToSave.length === 0) return [];
 
-  const weekOf = getWeekOfDateString(getCurrentWeekStart());
+  const weekOf = currentWeek();
   const historyRecords = pairingsToSave.map(pairing => {
     const normalizedUsers = normalizePairingUsers(pairing.user_a, pairing.user_b, pairing.user_c);
     return {
@@ -343,7 +348,7 @@ export async function savePairingsToHistory(guildId, pairingsToSave) {
 }
 
 export async function clearCurrentWeekHistory(guildId) {
-  const weekOf = getWeekOfDateString(getCurrentWeekStart());
+  const weekOf = currentWeek();
   const { error } = await supabaseClient
     .from('history')
     .delete()
@@ -379,6 +384,7 @@ export async function markPairingComplete(guildId, pairingId, completionMethod) 
       completion_method: completionMethod
     })
     .eq('guild_id', guildId)
+    .eq('week_of', currentWeek())
     .eq('id', pairingId)
     .is('completed_at', null)
     .select()
@@ -400,6 +406,7 @@ export async function getIncompletePairings(guildId) {
     .from('current_week_pairings')
     .select('*')
     .eq('guild_id', guildId)
+    .eq('week_of', currentWeek())
     .is('completed_at', null);
   
   if (error) throw error;
@@ -410,7 +417,8 @@ export async function getSignupCount(guildId) {
   const { count, error } = await supabaseClient
     .from('current_week_signups')
     .select('*', { count: 'exact', head: true })
-    .eq('guild_id', guildId);
+    .eq('guild_id', guildId)
+    .eq('week_of', currentWeek());
   
   if (error) throw error;
   return count || 0;
@@ -421,6 +429,7 @@ export async function getCompletedPairingsCount(guildId) {
     .from('current_week_pairings')
     .select('id', { count: 'exact', head: true })
     .eq('guild_id', guildId)
+    .eq('week_of', currentWeek())
     .not('completed_at', 'is', null);
 
   if (error) throw error;
@@ -432,6 +441,7 @@ export async function getPendingReportsCount(guildId) {
     .from('pending_reports')
     .select('id', { count: 'exact', head: true })
     .eq('guild_id', guildId)
+    .eq('week_of', currentWeek())
     .eq('status', REPORT_STATUS_PENDING);
 
   if (error) throw error;
@@ -460,6 +470,7 @@ export async function getOpenNoShowReport(guildId, pairingId, reporterUserId, re
     .from('pending_reports')
     .select('*')
     .eq('guild_id', guildId)
+    .eq('week_of', currentWeek())
     .eq('pairing_id', pairingId)
     .eq('reporter_user_id', reporterUserId)
     .eq('reported_user_id', reportedUserId)
@@ -475,6 +486,7 @@ export async function getPendingReportById(guildId, reportId) {
     .from('pending_reports')
     .select('*')
     .eq('guild_id', guildId)
+    .eq('week_of', currentWeek())
     .eq('id', reportId)
     .eq('status', REPORT_STATUS_PENDING)
     .maybeSingle();
@@ -488,6 +500,7 @@ export async function getLatestPendingReportForUser(guildId, reportedUserId) {
     .from('pending_reports')
     .select('*')
     .eq('guild_id', guildId)
+    .eq('week_of', currentWeek())
     .eq('reported_user_id', reportedUserId)
     .eq('status', REPORT_STATUS_PENDING)
     .order('created_at', { ascending: false })
@@ -508,6 +521,7 @@ export async function resolveNoShowReport(guildId, reportId, status, reviewedByU
       resolution_note: resolutionNote
     })
     .eq('guild_id', guildId)
+    .eq('week_of', currentWeek())
     .eq('id', reportId)
     .eq('status', REPORT_STATUS_PENDING)
     .select()
@@ -526,6 +540,7 @@ export async function expirePendingReports(guildId) {
       resolution_note: 'Automatically expired at weekly reset.'
     })
     .eq('guild_id', guildId)
+    .eq('week_of', currentWeek())
     .eq('status', REPORT_STATUS_PENDING);
 
   if (error) throw error;
@@ -578,3 +593,21 @@ export async function getLeaderboard(guildId, limit = 10) {
   return sortedLeaderboard;
 }
 
+export async function markPairingsPublished(guildId, week) {
+  const { error } = await supabaseClient.from('current_week_pairings')
+    .update({ publication_pending: false }).eq('guild_id', guildId).eq('week_of', week)
+    .eq('publication_pending', true);
+  if (error) throw error;
+}
+
+// Cleanup is for retention only. Reads never depend on a Sunday cron run.
+export async function cleanupPreviousWeeks(guildId, week) {
+  const { error } = await supabaseClient.from('pending_reports')
+    .update({ status: 'expired', reviewed_at: new Date().toISOString(), resolution_note: 'Weekly reset' })
+    .eq('guild_id', guildId).eq('status', REPORT_STATUS_PENDING).lt('week_of', week);
+  if (error) throw error;
+  for (const table of ['current_week_signups', 'current_week_pairings']) {
+    const result = await supabaseClient.from(table).delete().eq('guild_id', guildId).lt('week_of', week);
+    if (result.error) throw result.error;
+  }
+}

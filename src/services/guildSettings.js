@@ -3,7 +3,7 @@ import { supabase as supabaseConfig } from '../config.js';
 
 const supabaseClient = createClient(supabaseConfig.url, supabaseConfig.serviceKey);
 const SCHEDULE_JOB_COLUMN_BY_TYPE = {
-  signup_announcement: 'last_signup_announcement_week',
+  cleanup: 'last_cleanup_week',
   matching: 'last_matching_week',
   reminder: 'last_reminder_week'
 };
@@ -79,3 +79,30 @@ export async function markScheduledJobRun(guildId, jobType, weekOfDateString) {
 }
 
 
+
+export async function heartbeat(guildId) {
+  const { error } = await supabaseClient.from('guild_settings')
+    .update({ last_healthy_at: new Date().toISOString() }).eq('guild_id', guildId);
+  if (error) throw error;
+}
+
+// A conditional update serializes overlapping Railway instances. A crashed
+// worker's claim expires so another poll can resume the unfinished week.
+export async function withJobClaim(guildId, run) {
+  const now = new Date();
+  const until = new Date(now.getTime() + 10 * 60_000).toISOString();
+  const { data, error } = await supabaseClient.from('guild_settings')
+    .update({ job_claim_until: until }).eq('guild_id', guildId)
+    .or(`job_claim_until.is.null,job_claim_until.lt.${now.toISOString()}`)
+    .select('*').maybeSingle();
+  if (error) throw error;
+  if (!data) return false;
+  try {
+    await run(data);
+    return true;
+  } finally {
+    const result = await supabaseClient.from('guild_settings')
+      .update({ job_claim_until: null }).eq('guild_id', guildId).eq('job_claim_until', until);
+    if (result.error) throw result.error;
+  }
+}

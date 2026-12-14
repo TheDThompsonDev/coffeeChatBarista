@@ -1,7 +1,7 @@
 import { SlashCommandBuilder, EmbedBuilder, PermissionFlagsBits, ChannelType } from 'discord.js';
 import { isModerator } from '../utils/permissions.js';
 import { TIMEZONE_REGIONS } from '../config.js';
-import { formatHour, getResolvedSignupWindow, getSignupWindowDescription } from '../utils/timezones.js';
+import { currentWeek, isSignupWindowOpen, formatHour, getResolvedSignupWindow, getSignupWindowDescription } from '../utils/timezones.js';
 import { 
   clearAllSignups, 
   clearAllPairings,
@@ -21,8 +21,8 @@ import {
   isSignedUp,
   getSignupsWithProfiles
 } from '../services/database.js';
-import { postSignupAnnouncement } from '../services/announcements.js';
-import { getGuildSettings, upsertGuildSettings } from '../services/guildSettings.js';
+import { postSignupAnnouncement, queuePanelRefresh } from '../services/signupPanel.js';
+import { getGuildSettings, upsertGuildSettings, withJobClaim, markScheduledJobRun } from '../services/guildSettings.js';
 import { runMatchingForGuild } from '../scheduler/jobs.js';
 
 const COFFEE_BROWN_COLOR = '#6F4E37';
@@ -421,6 +421,10 @@ async function handleAnnounce(commandInteraction) {
     });
   }
 
+  if (!isSignupWindowOpen(guildSettings)) {
+    return commandInteraction.editReply({ content: 'Signups are closed. Check /coffee admin schedule.' });
+  }
+
   const {
     channel: announcementsChannel,
     fetchError: announcementsChannelFetchError
@@ -447,7 +451,9 @@ async function handleAnnounce(commandInteraction) {
   }
 
   try {
-    await postSignupAnnouncement(commandInteraction.client, guildId, { announcementsChannel });
+    const claimed = await withJobClaim(guildId, () =>
+      postSignupAnnouncement(commandInteraction.client, guildId, { announcementsChannel }));
+    if (!claimed) return commandInteraction.editReply({ content: 'Weekly processing is busy. Try again shortly.' });
   } catch (announcementError) {
     console.error(`Failed manual signup announcement for guild ${guildId}:`, announcementError);
 
@@ -472,7 +478,7 @@ async function handleAnnounce(commandInteraction) {
   }
 
   await commandInteraction.editReply({
-    content: `✅ Signup announcement sent to <#${guildSettings.announcements_channel_id}>.`
+    content: `✅ Signup announcement published or refreshed in <#${guildSettings.announcements_channel_id}>.`
   });
   
   console.log(`Admin ${commandInteraction.user.id} manually triggered signup announcement for guild ${guildId}`);
@@ -553,6 +559,7 @@ async function handleSay(commandInteraction) {
 async function handleResetSignups(commandInteraction) {
   const guildId = commandInteraction.guildId;
   await clearAllSignups(guildId);
+  queuePanelRefresh(commandInteraction.client, guildId);
   
   await commandInteraction.reply({
     content: `🔄 **All signups cleared** by <@${commandInteraction.user.id}>\n\nThe current week's signups have been reset.`,
@@ -620,12 +627,14 @@ async function handleManualMatch(commandInteraction) {
   
   await commandInteraction.deferReply({ ephemeral: true });
   
-  // Re-running matching should replace this week's state cleanly.
-  await clearCurrentWeekHistory(guildId);
-  await expirePendingReports(guildId);
-  await clearAllPairings(guildId);
-  
-  await runMatchingForGuild(commandInteraction.client, guildId);
+  const claimed = await withJobClaim(guildId, async () => {
+    await clearCurrentWeekHistory(guildId);
+    await expirePendingReports(guildId);
+    await clearAllPairings(guildId);
+    await runMatchingForGuild(commandInteraction.client, guildId);
+    await markScheduledJobRun(guildId, 'matching', currentWeek());
+  });
+  if (!claimed) return commandInteraction.editReply({ content: 'Weekly processing is busy. Try again shortly.' });
   
   const forcedLabel = forceRematch ? ' (forced rebuild)' : '';
   await commandInteraction.editReply({
@@ -1034,6 +1043,7 @@ async function handleAddSignup(commandInteraction) {
   
   await upsertProfile(guildId, targetUser.id, targetUser.username, selectedTimezone);
   await addSignup(guildId, targetUser.id);
+  queuePanelRefresh(commandInteraction.client, guildId);
   
   await commandInteraction.reply({
     content: `✅ **Signup added** by <@${commandInteraction.user.id}>\n\n<@${targetUser.id}> has been added to this week's signups (${selectedTimezone} timezone).`,
