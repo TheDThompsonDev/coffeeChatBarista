@@ -1,5 +1,5 @@
 import { MessageFlags, SlashCommandBuilder, EmbedBuilder } from 'discord.js';
-import { getSignupWindowDescription } from '../utils/timezones.js';
+import { getSignupTiming, getSignupWindowDescription } from '../utils/timezones.js';
 import { getGuildSettings } from '../services/guildSettings.js';
 
 const COFFEE_BROWN_COLOR = '#6F4E37';
@@ -19,13 +19,15 @@ export async function execute(commandInteraction) {
     ? await getGuildSettings(commandInteraction.guildId).catch(() => null)
     : null;
   const signupWindow = getSignupWindowDescription(guildSettings);
+  const { extension } = getSignupTiming(guildSettings);
   
   const helpEmbed = new EmbedBuilder()
     .setColor(COFFEE_BROWN_COLOR)
     .setTitle('☕ Coffee Chat Barista - How It Works')
     .setDescription(
       'Coffee Chat Barista pairs community members for weekly 1-on-1 coffee chats to build connections.\n\n' +
-      '**Weekly Cycle:**\n' +
+      (extension ? `**This week only** · Signup deadline and matching on ${extension}.\n\n` : '') +
+      '**Regular weekly cycle**\n' +
       `1. Signups open every **${signupWindow}**\n` +
       'Select **Join this week** and choose your region privately to finish signing up. Pick a region every week. The ☕ role is for notifications only.\n' +
       '2. Matches are created after signups close\n' +

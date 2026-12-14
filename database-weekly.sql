@@ -13,6 +13,8 @@ ALTER TABLE public.current_week_signups DROP CONSTRAINT IF EXISTS current_week_s
 ALTER TABLE public.current_week_signups ADD PRIMARY KEY (guild_id, week_of, user_id);
 ALTER TABLE public.current_week_pairings ADD COLUMN IF NOT EXISTS publication_pending boolean NOT NULL DEFAULT false;
 ALTER TABLE public.guild_settings
+  -- Optional one-time closing date, at the regular closing hour in Central Time.
+  ADD COLUMN IF NOT EXISTS signup_extended_to date,
   ADD COLUMN IF NOT EXISTS signup_message_id text,
   ADD COLUMN IF NOT EXISTS signup_message_channel_id text,
   ADD COLUMN IF NOT EXISTS last_cleanup_week date,

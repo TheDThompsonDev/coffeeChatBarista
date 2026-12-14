@@ -1,7 +1,7 @@
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder } from 'discord.js';
 import { getSignupCount } from './database.js';
 import { getGuildSettings, upsertGuildSettings } from './guildSettings.js';
-import { currentWeek, formatHour, getResolvedSignupWindow, isSignupWindowOpen } from '../utils/timezones.js';
+import { currentWeek, formatHour, getResolvedSignupWindow, getSignupTiming, isSignupWindowOpen } from '../utils/timezones.js';
 import { recordFailure } from './health.js';
 
 const lastEdit = new Map();
@@ -23,13 +23,16 @@ export function regionPicker() {
 
 export function signupPanel(settings, count) {
   const week = currentWeek();
-  const open = isSignupWindowOpen(settings);
+  const { open, extension } = getSignupTiming(settings);
   const button = (action, label, style, needsOpen = true) => new ButtonBuilder()
     .setCustomId(`coffee:${week}:${action}`).setLabel(label).setStyle(style)
     .setDisabled(needsOpen && !open);
   const { endHour } = getResolvedSignupWindow(settings);
+  const deadline = extension
+    ? `**Extended this week!** Signups close and matching begins **${extension}**.`
+    : `Signups close today at **${formatHour(endHour)} CT**.`;
   const instructions = open
-    ? `Select **Join this week**, then choose your region to finish signing up. We’ll look for someone new in your region first, then in another region before repeating a match.\n\nSignups close today at **${formatHour(endHour)} CT**. You can withdraw until then.`
+    ? `${deadline} You can withdraw until then.\n\nSelect **Join this week**, then choose your region to finish signing up. We’ll look for someone new in your region first, then in another region before repeating a match.`
     : 'Signups have closed. Use **My status** to check your match, even if your DMs are off.';
   const embed = new EmbedBuilder()
     .setColor(open ? '#6F4E37' : '#59636B')

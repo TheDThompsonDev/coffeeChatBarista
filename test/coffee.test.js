@@ -10,7 +10,7 @@ Object.assign(process.env, {
   SUPABASE_SERVICE_KEY: 'test'
 });
 
-const { currentWeek } = await import('../src/utils/timezones.js');
+const { currentWeek, isSignupWindowOpen } = await import('../src/utils/timezones.js');
 const { dueJobs, pollGuild } = await import('../src/scheduler/jobs.js');
 const { signupPanel, refreshSignupPanel, postSignupAnnouncement } = await import('../src/services/signupPanel.js');
 const { handleSignupButton } = await import('../src/commands/signupButtons.js');
@@ -80,17 +80,19 @@ test('partial coffee reactions sync the notification role only on the panel', as
   assert.deepEqual(fetchMember.mock.calls[0].arguments[0], { user: user.id, force: true });
 });
 
-function setupJoin(t, { hour = 16, duplicate = false, countFails = false, profile = null } = {}) {
+function setupJoin(t, { hour = 16, duplicate = false, countFails = false, profile = null, schedule = settings } = {}) {
   // Monday in December, UTC is six hours ahead of Central.
   t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 11, 14, hour) });
   const calls = [];
   const writes = [];
+  let signedUp = duplicate;
   t.mock.method(globalThis, 'fetch', async (url, { method, body }) => {
     const table = new URL(url).pathname.split('/').pop();
     calls.push(method + ' ' + table);
-    if (table === 'guild_settings') return Response.json(settings);
+    if (table === 'guild_settings') return Response.json(schedule);
     if (table === 'profiles' && method === 'GET' && profile) return Response.json(profile);
     if (method === 'POST') {
+      if (table === 'current_week_signups') signedUp = true;
       writes.push(JSON.parse(body));
       return Response.json(JSON.parse(body));
     }
@@ -99,7 +101,7 @@ function setupJoin(t, { hour = 16, duplicate = false, countFails = false, profil
         status: countFails ? 500 : 200, headers: { 'Content-Range': '0-0/1' }
       });
     }
-    if (duplicate && table === 'current_week_signups') return Response.json({ user_id: '123' });
+    if (table === 'current_week_signups' && signedUp) return Response.json({ user_id: '123' });
     return Response.json({ code: 'PGRST116' }, { status: 406 });
   });
   const interaction = {
@@ -146,6 +148,55 @@ const active = {
   ...settings, guild_id: 'guild', signup_message_channel_id: '1', signup_message_id: 'post',
   last_signup_announcement_week: week, last_cleanup_week: week
 };
+
+const extended = { ...active, signup_extended_to: '2026-12-15' };
+
+test('one-time extension keeps the same signup post open overnight and delays matching', t => {
+  const clock = t.mock.timers;
+  clock.enable({ apis: ['Date'], now: Date.parse('2026-12-14T15:59:59Z') });
+  assert.equal(isSignupWindowOpen(extended), false);
+  for (const instant of ['2026-12-14T16:00:00Z', '2026-12-14T21:00:00Z', '2026-12-15T06:00:00Z', '2026-12-15T20:59:59Z']) {
+    clock.setTime(Date.parse(instant));
+    assert.equal(isSignupWindowOpen(extended), true);
+    assert.equal(dueJobs(extended).announce, false);
+    assert.equal(dueJobs(extended).match, false);
+    const post = signupPanel(extended, 1);
+    assert.match(post.embeds[0].data.description, /matching begins .*Tuesday, December 15 at 3:00 PM CT/);
+    assert.equal(post.components[0].components[0].data.disabled, false);
+  }
+  clock.tick(1000);
+  assert.equal(isSignupWindowOpen(extended), false);
+  assert.equal(dueJobs(extended).match, true);
+  assert.equal(dueJobs({ ...extended, last_matching_week: week }).match, false);
+  assert.equal(signupPanel(extended, 1).components[0].components[0].data.disabled, true);
+});
+
+test('Tuesday signups and withdrawals work during the extension', async t => {
+  const { interaction, writes } = setupJoin(t, { schedule: extended, hour: 40 });
+  assert.match(await join(interaction), /signed up/);
+  assert.equal(writes.length, 2);
+  interaction.customId = 'coffee:' + week + ':leave';
+  await handleSignupButton(interaction);
+  assert.ok(globalThis.fetch.mock.calls.some(call => call.arguments[1].method === 'DELETE'));
+});
+
+test('extension applies only to that server and week, then Monday 10–3 resumes', t => {
+  const clock = t.mock.timers;
+  clock.enable({ apis: ['Date'], now: Date.parse('2026-12-14T21:00:00Z') });
+  assert.equal(dueJobs(active).match, true);
+  assert.equal(dueJobs(extended).match, false);
+  clock.setTime(Date.parse('2026-12-21T15:59:59Z'));
+  assert.equal(isSignupWindowOpen(extended), false);
+  clock.tick(1000);
+  assert.equal(dueJobs(extended).announce, true);
+  assert.equal(isSignupWindowOpen(extended), true);
+  assert.doesNotMatch(signupPanel(extended, 0).embeds[0].data.description, /Extended|December 15/);
+  clock.setTime(Date.parse('2026-12-21T21:00:00Z'));
+  assert.equal(isSignupWindowOpen(extended), false);
+  assert.equal(dueJobs(extended).match, true);
+  clock.setTime(Date.parse('2026-12-22T17:00:00Z'));
+  assert.equal(isSignupWindowOpen(extended), false);
+});
 
 test('Central week changes at Monday midnight, including daylight saving time', t => {
   t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-14T05:59:59Z') });

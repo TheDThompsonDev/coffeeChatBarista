@@ -42,27 +42,41 @@ export function getResolvedSignupWindow(scheduleSource = null) {
   };
 }
 
-export function isSignupWindowOpen(scheduleSource = null) {
-  const centralTime = getCentralTimeNow();
-  const dayOfWeek = centralTime.getDay();
-  const hourOfDay = centralTime.getHours();
-  const signupWindow = getResolvedSignupWindow(scheduleSource);
+// Use Central calendar days, not elapsed hours across a daylight-saving change.
+// The optional date only extends the close of its own Monday–Sunday week.
+export function getSignupTiming(settings = null) {
+  const now = getCentralTimeNow();
+  const { dayOfWeek, startHour, endHour } = getResolvedSignupWindow(settings);
+  const day = (dayOfWeek + 6) % 7;
+  const today = (now.getDay() + 6) % 7;
+  const hour = today * 24 + now.getHours();
+  const extendedDate = Date.parse(settings?.signup_extended_to);
+  const offset = (extendedDate - getCurrentWeekStart(now).getTime()) / 86_400_000;
+  const extended = Number.isInteger(offset) && offset > day && offset < 7;
+  const closingDay = extended ? offset : day;
+  const closed = hour >= closingDay * 24 + endHour;
+  const open = hour >= day * 24 + startHour && !closed;
 
-  if (dayOfWeek !== signupWindow.dayOfWeek) {
-    return false;
+  let extension = null;
+  if (extended) {
+    const date = new Date(extendedDate).toLocaleDateString('en-US', {
+      timeZone: 'UTC', weekday: 'long', month: 'long', day: 'numeric'
+    });
+    extension = `${date} at ${formatHour(endHour)} CT`;
   }
-
-  return hourOfDay >= signupWindow.startHour && hourOfDay < signupWindow.endHour;
+  return { open, closed, extension, reminderDue: hour >= (day + 2) * 24 + 10 };
 }
 
-export function getCurrentWeekStart() {
-  const centralTime = getCentralTimeNow();
+export function isSignupWindowOpen(settings = null) {
+  return getSignupTiming(settings).open;
+}
+
+export function getCurrentWeekStart(centralTime = getCentralTimeNow()) {
   const dayOfWeek = centralTime.getDay();
   const daysToSubtractToGetMonday = dayOfWeek === 0 ? 6 : dayOfWeek - 1;
 
-  centralTime.setDate(centralTime.getDate() - daysToSubtractToGetMonday);
   // Encode the Central calendar date without applying the host's UTC offset.
-  return new Date(Date.UTC(centralTime.getFullYear(), centralTime.getMonth(), centralTime.getDate()));
+  return new Date(Date.UTC(centralTime.getFullYear(), centralTime.getMonth(), centralTime.getDate() - daysToSubtractToGetMonday));
 }
 
 export function currentWeek() {

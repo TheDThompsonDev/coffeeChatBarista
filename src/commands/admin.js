@@ -1,7 +1,7 @@
 import { SlashCommandBuilder, EmbedBuilder, PermissionFlagsBits, ChannelType } from 'discord.js';
 import { isModerator } from '../utils/permissions.js';
 import { TIMEZONE_REGIONS } from '../config.js';
-import { currentWeek, isSignupWindowOpen, formatHour, getResolvedSignupWindow, getSignupWindowDescription } from '../utils/timezones.js';
+import { currentWeek, isSignupWindowOpen, formatHour, getResolvedSignupWindow, getSignupWindowDescription, getSignupTiming } from '../utils/timezones.js';
 import { 
   clearAllSignups, 
   clearAllPairings,
@@ -653,6 +653,11 @@ function getReminderScheduleDescription(signupDayOfWeek) {
   return `${getDayName(reminderDayOfWeek)} at ${formatHour(REMINDER_HOUR_CT)} CT`;
 }
 
+function extensionNotice(settings) {
+  const { extension } = getSignupTiming(settings);
+  return extension ? `**This week only** · Signup deadline and matching on ${extension}.\n\n` : '';
+}
+
 async function handleSchedule(commandInteraction) {
   const guildId = commandInteraction.guildId;
   const selectedDayOfWeek = commandInteraction.options.getInteger('day');
@@ -670,7 +675,8 @@ async function handleSchedule(commandInteraction) {
   if (!hasAnyOverrides) {
     return await commandInteraction.reply({
       content:
-        `📅 **Current schedule**\n\n` +
+        extensionNotice(guildSettings) +
+        `📅 **Regular weekly schedule**\n\n` +
         `Signups + announcement: **${getSignupWindowDescription(currentSignupWindow)}**\n` +
         `Matching: **${getDayName(currentSignupWindow.dayOfWeek)} at ${formatHour(currentSignupWindow.endHour)} CT**\n` +
         `Reminder DMs: **${getReminderScheduleDescription(currentSignupWindow.dayOfWeek)}**\n\n` +
@@ -703,7 +709,8 @@ async function handleSchedule(commandInteraction) {
 
   await commandInteraction.reply({
     content:
-      `✅ **Schedule updated**\n\n` +
+      extensionNotice(updatedSettings) +
+      `✅ **Regular weekly schedule updated**\n\n` +
       `Signups + announcement: **${getSignupWindowDescription(resolvedUpdatedSignupWindow)}**\n` +
       `Matching: **${getDayName(resolvedUpdatedSignupWindow.dayOfWeek)} at ${formatHour(resolvedUpdatedSignupWindow.endHour)} CT**\n` +
       `Reminder DMs: **${getReminderScheduleDescription(resolvedUpdatedSignupWindow.dayOfWeek)}**\n\n` +

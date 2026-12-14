@@ -8,25 +8,21 @@ import {
 } from '../services/database.js';
 import { runMatching, filterPenalized, filterLeftUsers } from '../services/matching.js';
 import { getAllConfiguredGuilds, heartbeat, markScheduledJobRun, withJobClaim } from '../services/guildSettings.js';
-import { getCentralTimeNow, currentWeek, getResolvedSignupWindow } from '../utils/timezones.js';
+import { currentWeek, getSignupTiming } from '../utils/timezones.js';
 
 const MINIMUM_SIGNUPS_FOR_MATCHING = 2;
 
 // Compare positions within the Central Monday–Sunday week. Never re-open
 // a closed window or send a reminder for a previous week's pairing.
 export function dueJobs(settings) {
-  const now = getCentralTimeNow();
   const week = currentWeek();
-  const { dayOfWeek, startHour, endHour } = getResolvedSignupWindow(settings);
-  const hour = ((now.getDay() + 6) % 7) * 24 + now.getHours();
-  const day = ((dayOfWeek + 6) % 7) * 24;
+  const { open, closed, reminderDue } = getSignupTiming(settings);
   const matched = settings.last_matching_week === week;
   return {
     cleanup: settings.last_cleanup_week !== week,
-    announce: hour >= day + startHour && hour < day + endHour &&
-      settings.last_signup_announcement_week !== week && !matched,
-    match: hour >= day + endHour && !matched,
-    remind: hour >= day + 48 + 10 && matched && settings.last_reminder_week !== week
+    announce: open && settings.last_signup_announcement_week !== week && !matched,
+    match: closed && !matched,
+    remind: reminderDue && matched && settings.last_reminder_week !== week
   };
 }
 
