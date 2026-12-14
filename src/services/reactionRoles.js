@@ -6,55 +6,33 @@ function isCoffeeRoleEmoji(emojiName) {
   return typeof emojiName === 'string' && emojiName.startsWith(COFFEE_ROLE_EMOJI);
 }
 
-async function ensureHydratedReaction(messageReaction) {
-  if (!messageReaction.partial) {
-    return messageReaction;
-  }
-
-  try {
-    return await messageReaction.fetch();
-  } catch (reactionFetchError) {
-    return null;
-  }
-}
-
 async function syncMemberRoleFromReaction(messageReaction, reactingUser, shouldHaveRole) {
   if (!reactingUser || reactingUser.bot) {
     return;
   }
 
-  const hydratedReaction = await ensureHydratedReaction(messageReaction);
-  if (!hydratedReaction?.message?.guildId) {
+  // Even partial reaction events include the panel ID, guild ID and emoji.
+  const { message, emoji } = messageReaction;
+  if (!message?.guildId || !isCoffeeRoleEmoji(emoji?.name)) {
     return;
   }
 
-  if (!isCoffeeRoleEmoji(hydratedReaction.emoji?.name)) {
-    return;
-  }
-
-  const guildId = hydratedReaction.message.guildId;
+  const guildId = message.guildId;
   const guildSettings = await getGuildSettings(guildId);
 
   if (!guildSettings?.ping_role_id || !guildSettings?.reaction_role_message_id) {
     return;
   }
 
-  if (hydratedReaction.message.id !== guildSettings.reaction_role_message_id) {
+  if (message.id !== guildSettings.reaction_role_message_id) {
     return;
   }
 
   const discordGuild =
-    hydratedReaction.message.guild ??
-    await hydratedReaction.message.client.guilds.fetch(guildId).catch(() => null);
+    message.guild ?? await message.client.guilds.fetch(guildId);
 
-  if (!discordGuild) {
-    return;
-  }
-
-  const guildMember = await discordGuild.members.fetch(reactingUser.id).catch(() => null);
-  if (!guildMember) {
-    return;
-  }
+  const guildMember = await discordGuild.members.fetch({ user: reactingUser.id, force: true });
+  if (guildMember.user.bot) return;
 
   const roleId = guildSettings.ping_role_id;
   const memberHasRole = guildMember.roles.cache.has(roleId);

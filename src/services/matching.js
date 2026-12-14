@@ -1,3 +1,4 @@
+import { RESTJSONErrorCodes } from 'discord.js';
 import { getRecentHistory } from './database.js';
 import { MATCHING_CONFIG, VC_CONFIG, TIMEZONE_REGIONS } from '../config.js';
 
@@ -169,14 +170,18 @@ export function filterPenalized(signupsToFilter) {
 }
 
 export async function filterLeftUsers(signupsToFilter, discordGuild) {
-  const allGuildMembers = await discordGuild.members.fetch();
-  
-  return signupsToFilter.filter(signup => {
-    const userStillInServer = allGuildMembers.has(signup.user_id);
-    if (!userStillInServer) {
+  const currentSignups = [];
+  for (const signup of signupsToFilter) {
+    try {
+      // Without member events a cached entry can outlive the user's membership.
+      await discordGuild.members.fetch({ user: signup.user_id, force: true });
+      currentSignups.push(signup);
+    } catch (error) {
+      // Let the scheduler retry on outages or permission errors.
+      if (error.code !== RESTJSONErrorCodes.UnknownMember) throw error;
       console.log(`User ${signup.user_id} has left the server, removing from signups`);
     }
-    return userStillInServer;
-  });
+  }
+  return currentSignups;
 }
 

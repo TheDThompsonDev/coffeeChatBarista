@@ -1,4 +1,4 @@
-import { SlashCommandBuilder } from 'discord.js';
+import { MessageFlags, SlashCommandBuilder } from 'discord.js';
 import { TIMEZONE_REGIONS } from '../config.js';
 import { isSignupWindowOpen, formatDate, getSignupWindowDescription } from '../utils/timezones.js';
 import { 
@@ -37,14 +37,16 @@ export async function execute(commandInteraction) {
   if (!guildId) {
     return await commandInteraction.reply({
       content: '❌ This command can only be used in a server.',
-      ephemeral: true
+      flags: MessageFlags.Ephemeral
     });
   }
+
+  await commandInteraction.deferReply({ flags: MessageFlags.Ephemeral });
 
   const selectedTimezoneRegion = commandInteraction.options.getString('timezone');
   const userId = commandInteraction.user.id;
   const username = commandInteraction.user.username;
-  
+
   try {
     const guildSettings = await getGuildSettings(guildId);
     const guildIsConfigured = Boolean(
@@ -52,79 +54,58 @@ export async function execute(commandInteraction) {
       guildSettings?.pairings_channel_id
     );
     if (!guildIsConfigured) {
-      return await commandInteraction.reply({
-        content: '❌ Coffee Chat Barista hasn\'t been set up yet. Ask an admin to run `/coffee setup`.',
-        ephemeral: true
+      return commandInteraction.editReply({
+        content: '❌ Coffee Chat Barista hasn\'t been set up yet. Ask an admin to run `/coffee setup`.'
       });
     }
-    
+
     if (!isSignupWindowOpen(guildSettings)) {
-      return await commandInteraction.reply({
-        content: `❌ Signups are currently closed. They open every ${getSignupWindowDescription(guildSettings)}.`,
-        ephemeral: true
+      return commandInteraction.editReply({
+        content: `❌ Signups are currently closed. They open every ${getSignupWindowDescription(guildSettings)}.`
       });
     }
-    
+
     const userIsCurrentlyPenalized = await isPenalized(guildId, userId);
     if (userIsCurrentlyPenalized) {
       const userProfile = await getProfile(guildId, userId);
       const penaltyExpiryDate = new Date(userProfile.penalty_expires_at);
-      
-      return await commandInteraction.reply({
-        content: `❌ You are currently penalized for a no-show and cannot sign up.\n\nPenalty expires on **${formatDate(penaltyExpiryDate)}**.`,
-        ephemeral: true
+
+      return commandInteraction.editReply({
+        content: `❌ You are currently penalized for a no-show and cannot sign up.\n\nPenalty expires on **${formatDate(penaltyExpiryDate)}**.`
       });
     }
-    
+
     const userAlreadySignedUp = await isSignedUp(guildId, userId);
     if (userAlreadySignedUp) {
-      return await commandInteraction.reply({
-        content: '❌ You\'re already signed up for this week\'s coffee chat!',
-        ephemeral: true
+      return commandInteraction.editReply({
+        content: '❌ You\'re already signed up for this week\'s coffee chat!'
       });
     }
-    
+
     await upsertProfile(guildId, userId, username, selectedTimezoneRegion);
     await addSignup(guildId, userId);
-    
-    const currentSignupCount = await getSignupCount(guildId);
-    
-    await commandInteraction.reply({
-      content: `☕ You're signed up for this week's coffee chat! (${selectedTimezoneRegion} timezone)\n\nYou're signup **#${currentSignupCount}** this week.`,
-      ephemeral: true
+
+    const currentSignupCount = await getSignupCount(guildId).catch(error => {
+      console.warn('Signup saved but count unavailable:', error);
+      return null;
     });
-    
+    const countMessage = currentSignupCount === null
+      ? ''
+      : `\n\nYou're signup **#${currentSignupCount}** this week.`;
+
+    return commandInteraction.editReply({
+      content: `☕ You're signed up for this week's coffee chat! (${selectedTimezoneRegion} timezone)${countMessage}`
+    });
   } catch (joinCommandError) {
     console.error('Error in /coffee join:', joinCommandError);
-    if (
+    const outdatedSchema =
       joinCommandError?.code === 'PGRST204' &&
-      typeof joinCommandError?.message === 'string' &&
-      joinCommandError.message.includes("'profiles'")
-    ) {
-      const schemaErrorPayload = {
-        content:
-          '❌ Database schema is out of date for this command. ' +
-          'Please ask the bot operator to re-run `database-migration.sql`, then try again.',
-        ephemeral: true
-      };
+      joinCommandError.message?.includes("'profiles'");
 
-      if (commandInteraction.replied || commandInteraction.deferred) {
-        await commandInteraction.followUp(schemaErrorPayload);
-      } else {
-        await commandInteraction.reply(schemaErrorPayload);
-      }
-      return;
-    }
-
-    const errorPayload = {
-      content: '❌ An error occurred while signing you up. Please try again later.',
-      ephemeral: true
-    };
-
-    if (commandInteraction.replied || commandInteraction.deferred) {
-      await commandInteraction.followUp(errorPayload);
-    } else {
-      await commandInteraction.reply(errorPayload);
-    }
+    return commandInteraction.editReply({
+      content: outdatedSchema
+        ? '❌ Database schema is out of date for this command. Please ask the bot operator to re-run \`database-migration.sql\`, then try again.'
+        : '❌ An error occurred while signing you up. Please try again later.'
+    });
   }
 }

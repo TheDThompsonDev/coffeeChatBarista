@@ -54,6 +54,10 @@ A Discord bot for facilitating weekly random 1-on-1 coffee chats in developer co
 
 ## Hosting Setup (Bot Operators)
 
+### Discord access
+
+Leave all privileged intents off. The bot uses only Guilds, Guild Voice States, and Guild Message Reactions. Matching checks each signup by ID. The ☕ panel needs Manage Roles and a bot role above the role it assigns. The panel opts members into notifications. Members still use `/coffee join` during the weekly signup window.
+
 ### Environment Variables
 
 Only 4 environment variables needed:
@@ -62,7 +66,7 @@ Only 4 environment variables needed:
 DISCORD_TOKEN=your_bot_token
 DISCORD_CLIENT_ID=your_application_id
 SUPABASE_URL=your_supabase_url
-SUPABASE_SERVICE_KEY=your_supabase_service_key
+SUPABASE_SERVICE_KEY=your_server_side_service_role_key
 TZ=America/Chicago
 # Optional launch-week override cutoff (after this, schedule reverts to Monday)
 COFFEE_LAUNCH_OVERRIDE_UNTIL=2026-02-20T00:00:00-06:00
@@ -79,6 +83,7 @@ COFFEE_LAUNCH_OVERRIDE_UNTIL=2026-02-20T00:00:00-06:00
 
 ```bash
 npm install
+npm test
 npm start
 ```
 
